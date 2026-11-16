@@ -128,7 +128,8 @@ def _selected(tasks: list[tuple], jobs: Optional[int], cache: FitCache):
 def gate_failure(metrics: dict, min_r2: float = MIN_R2, max_loo_rmse: float = MAX_LOO_RMSE) -> Optional[str]:
     """Why a fit with these metrics fails the quality gate; None if it passes."""
     loo = metrics["LOO_RMSE"]
-    if metrics["R2"] < min_r2 or (loo == loo and loo > max_loo_rmse):
+    # an R2 of NaN (the target scores all equal: nothing to explain) is no evidence of fit
+    if not metrics["R2"] >= min_r2 or (loo == loo and loo > max_loo_rmse):
         return f"R2={metrics['R2']:.2f}, LOO RMSE={loo * 100:.1f}pp below quality gate"
     return None
 

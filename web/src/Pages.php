@@ -209,7 +209,7 @@ final class Pages
         }
         return $this->result("{$b['label']} leaderboard",
             "{$b['label']} leaderboard: {$b['n_measured']} measured and {$b['n_estimated']} estimated LLM scores, each estimate with its error and confidence.",
-            "/b/$key",
+            '/b/' . Api::keyPath($key),
             $this->header($this->capabilities[$b['capability']] ?? $b['capability'], "{$b['label']} leaderboard", $lead . $source) . $table . $all);
     }
 
@@ -359,7 +359,7 @@ final class Pages
         $g = $this->index['quality_gate'];
         $rows = array_map(fn ($m) => [
             '<a href="' . self::path($m['page']) . '">' . self::esc($this->benchmarks[$m['from']]['label'] . ' → ' . $this->benchmarks[$m['to']]['label']) . '</a>',
-            self::esc($m['method_name']), $m['n_models'], number_format($m['loo_rmse_pp'], 1) . ' pp', $m['n_estimates'],
+            self::esc($m['method_name']), $m['n_models'], self::error($m['loo_rmse_pp']), $m['n_estimates'],
         ], $this->api->mappings()['mappings']);
         return $this->result('LLM benchmark calibrations',
             'Which LLM benchmarks predict which: the fitted cross-benchmark calibrations behind every estimate, with their errors.', '/calibration',
@@ -379,8 +379,8 @@ final class Pages
         $f = $this->benchmarks[$m['from']]['label'];
         $t = $this->benchmarks[$m['to']]['label'];
         $lead = "$t is estimated from $f with a {$m['method_name']} curve fitted on {$m['n_models']} models measured on both: "
-            . "{$m['equation']}, R² = " . number_format($m['r2'], 2) . ', cross-validated error ' . number_format($m['loo_rmse_pp'], 1)
-            . " pp. It is used for {$m['n_estimates']} estimate" . ($m['n_estimates'] === 1 ? '' : 's') . '.';
+            . "{$m['equation']}, R² = " . ($m['r2'] === null ? '—' : number_format($m['r2'], 2)) . ', cross-validated error ' . self::error($m['loo_rmse_pp'])
+            . ". It is used for {$m['n_estimates']} estimate" . ($m['n_estimates'] === 1 ? '' : 's') . '.';
         $rows = array_map(fn ($s) => [
             $this->link($this->models[$s['model']]), self::pct($s['estimate']['inputs'][0]['score']) . '%', self::pct($s['score']) . '%', self::source($s),
         ], $doc['estimates']);
@@ -400,8 +400,8 @@ final class Pages
         $fits = array_filter($this->api->multivariate(), fn ($m) => isset($this->listed[$m['target']]) && !array_diff_key(array_flip($m['features']), $this->listed));
         $rows = array_map(fn ($m) => [
             $this->link($this->benchmarks[$m['target']]) . ' ~ ' . implode(' + ', array_map(fn ($f) => $this->link($this->benchmarks[$f]), $m['features'])),
-            self::esc($m['method_name']), $m['n_models'], number_format($m['loo_rmse_pp'], 1) . ' pp',
-            $m['alone_loo_rmse_pp'] === null ? '—' : number_format($m['alone_loo_rmse_pp'], 1) . ' pp',
+            self::esc($m['method_name']), $m['n_models'], self::error($m['loo_rmse_pp']),
+            self::error($m['alone_loo_rmse_pp']),
         ], $fits);
         return $this->result('Multivariate LLM benchmark predictions',
             'Each LLM benchmark predicted from several others together, of any capability: the fitted model, its cross-validated error and every prediction.', '/multivariate',
@@ -843,13 +843,19 @@ final class Pages
     private static function source(array $s): string
     {
         $e = $s['estimate'];
-        return $e === null ? 'measured' : 'estimated ± ' . number_format($e['error_pp'], 1) . " pp, {$e['confidence']} confidence";
+        return $e === null ? 'measured' : 'estimated' . ($e['error_pp'] === null ? '' : ' ± ' . self::error($e['error_pp'])) . ", {$e['confidence']} confidence";
     }
 
     /** A model's scores (API objects) on the listed benchmarks. */
     private function listedScores(string $slug): array
     {
         return array_filter($this->api->model($slug)['scores'], fn ($s) => isset($this->listed[$s['benchmark']]));
+    }
+
+    /** an error in percentage points; a dash when there is none (a fit with no cross-validated error) */
+    private static function error(?float $pp): string
+    {
+        return $pp === null ? '—' : number_format($pp, 1) . ' pp';
     }
 
     private static function pct(float $v): string

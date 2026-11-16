@@ -335,8 +335,8 @@ final class Api
             'n_measured' => $b['n_measured'],
             'n_estimated' => $b['n_estimated'],
             'listed' => $b['listed'],
-            'url' => self::URL . "/benchmarks/{$b['key']}.json",
-            'page' => self::SITE_URL . "/b/{$b['key']}",
+            'url' => self::URL . '/benchmarks/' . self::keyPath($b['key']) . '.json',
+            'page' => self::SITE_URL . '/b/' . self::keyPath($b['key']),
         ];
     }
 
@@ -418,6 +418,12 @@ final class Api
     }
 
     /** A fraction as percentage points, 2 decimals. */
+    /** a benchmark key in a URL path: each segment escaped (a key may hold a '#') */
+    public static function keyPath(string $key): string
+    {
+        return implode('/', array_map('rawurlencode', explode('/', $key)));
+    }
+
     private static function pp(?float $x): ?float
     {
         return $x === null ? null : round($x * 100, 2);

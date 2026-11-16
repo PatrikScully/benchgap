@@ -99,7 +99,7 @@ export const visible = (s) =>
   s.s === "m" || (prefs.show === "all") || (prefs.show === "reliable" && s.tier !== "low");
 
 // the site's paths
-export const benchHref = (b) => `/b/${b.key}`;
+export const benchHref = (b) => `/b/${b.key.split("/").map(encodeURIComponent).join("/")}`;
 export const modelHref = (m) => `/model/${encodeURIComponent(m.slug)}`;
 export const mappingHref = (id) => `/calibration/${id}`;
 

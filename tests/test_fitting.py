@@ -167,3 +167,14 @@ def test_loo_folds_capped():
     assert m["n"] == n
     assert np.isfinite(m["LOO_RMSE"])
     assert MAX_LOO_FOLDS < n
+
+
+def test_gate_rejects_undefined_r2():
+    """A fit whose target scores are all equal has R2 = NaN (and a near-zero error): it explains
+    nothing, so it fails the gate rather than slip through every comparison with NaN."""
+    from benchgap.fit import gate_failure
+
+    nan = float("nan")
+    assert gate_failure({"R2": nan, "LOO_RMSE": 8e-11}) is not None
+    assert gate_failure({"R2": 0.9, "LOO_RMSE": 0.02}) is None
+    assert gate_failure({"R2": 0.9, "LOO_RMSE": nan}) is None

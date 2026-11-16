@@ -72,12 +72,14 @@ jobs:
       - name: Fit across capabilities
         timeout-minutes: 120
         continue-on-error: true
-        run: .venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" crossfit --cache .fit-cache
+        # stopped inside the step's limit: the step's own timeout left the fit running, holding
+        # the database, and every later step failed on it (2026-11-16)
+        run: timeout -k 1m 115m .venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" crossfit --cache .fit-cache
 
       - name: Fit each benchmark from several
         timeout-minutes: 45
         continue-on-error: true
-        run: .venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" crossmultifit --cache .fit-cache
+        run: timeout -k 1m 42m .venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" crossmultifit --cache .fit-cache
 
       # the harness-tax analysis (measured scores only; never used for estimates):
       # pairs, metrics and the audit queue into the database (exported with it),

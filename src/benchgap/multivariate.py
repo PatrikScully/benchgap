@@ -714,12 +714,14 @@ def fit_cross_multimappings(
     from .fit import gate_failure  # local imports to avoid a cycle
 
     singles = _single_fits(conn)
-    conn.execute("DELETE FROM cross_multi_mappings")
-    summary = []
-    for target, best in list(_run_searches(
+    # every search first, then the table replaced at once (no write lock held while they run)
+    searches = list(_run_searches(
         conn, _search_scored, min_pairs, cache or FitCache(None, "crossmultifit"), jobs,
         sources=_cross_sources, min_features=2, singles=singles,
-    )):
+    ))
+    conn.execute("DELETE FROM cross_multi_mappings")
+    summary = []
+    for target, best in searches:
         if best is None:
             continue
         m = best["metrics"]

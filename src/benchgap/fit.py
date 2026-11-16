@@ -205,11 +205,12 @@ def fit_cross_mappings(
     comes from them: gapfill uses only the mappings table. Replaces earlier cross
     mappings. Returns a summary list, as fit_mappings' without the candidates.
     """
+    # every fit first, then the table replaced at once: a run cut short (the daily job's time
+    # limit) must not leave the database locked by a write begun hours before
+    fits = list(_selected(_pair_tasks(conn, min_pairs, cross=True), jobs, cache or FitCache(None, "crossfit")))
     conn.execute("DELETE FROM cross_mappings")
     summary = []
-    for src, dst, pairs, _, best, rejected in _selected(
-        _pair_tasks(conn, min_pairs, cross=True), jobs, cache or FitCache(None, "crossfit")
-    ):
+    for src, dst, pairs, _, best, rejected in fits:
         conn.execute(
             "INSERT INTO cross_mappings (from_version_id, to_version_id, method, params_json,"
             " metrics_json, n_points, passes) VALUES (?, ?, ?, ?, ?, ?, ?)",

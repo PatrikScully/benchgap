@@ -1,4 +1,4 @@
-/* The calibrations: which benchmarks predict which (/calibration), and one fitted mapping (/calibration/<id>). */
+/* The calibrations: which benchmarks predict which (/calibration), and one fitted mapping (/calibration/<from>/to/<to>). */
 import { html, svg, render, nothing } from "../vendor/lit-html.js";
 import { D, ix, $, pct, load, remember, methodLabel, capLabel, capOf, mappingHref, setMeta, show } from "../core.js";
 import { dot, modelLink, confidenceFlag, pageHead, axis, swap, lossColor, LOSS_RAMP, capFilter, renderNotFound } from "../ui.js";
@@ -36,7 +36,7 @@ export function renderCalibration(data, arg, signal) {
       }
       const m = byPair.get(src.id + ":" + dst.id);
       if (!m) return html`<td class="none" data-tiptext="${pair}: no usable mapping (too few shared models, or the best fit failed the quality gate)"></td>`;
-      return html`<td class="cell" style="background:${lossColor(m.loo * 100, gate)}"><a href="${mappingHref(m.id)}" data-tiptext="${pair}: ${methodLabel(m.method)}, n=${m.n}, R²=${m.r2.toFixed(2)}, LOO error ${pct(m.loo)} pp, used for ${m.n_used} estimates">${pct(m.loo)}</a></td>`;
+      return html`<td class="cell" style="background:${lossColor(m.loo * 100, gate)}"><a href="${mappingHref(m.from, m.to)}" data-tiptext="${pair}: ${methodLabel(m.method)}, n=${m.n}, R²=${m.r2 == null ? "—" : m.r2.toFixed(2)}, LOO error ${pct(m.loo)} pp, used for ${m.n_used} estimates">${pct(m.loo)}</a></td>`;
     });
   }
   // each capability's pair map is built once, and the chips switch between the built tables
@@ -55,7 +55,7 @@ export function renderCalibration(data, arg, signal) {
     return html`<table class="list maps"><thead><tr><th>Mapping</th><th>Selected curve</th><th style="text-align:right">n</th><th style="text-align:right">R²</th><th style="text-align:right">LOO error (pp)</th><th style="text-align:right">Estimates</th></tr></thead><tbody>${(all ? rows : rows.slice(0, LIST_ROWS))
       .map((m) => {
         const f = ix.bench.get(m.from), t = ix.bench.get(m.to);
-        return html`<tr><td><a href="${mappingHref(m.id)}">${f.label} → ${t.label}</a></td><td>${methodLabel(m.method)}</td>
+        return html`<tr><td><a href="${mappingHref(m.from, m.to)}">${f.label} → ${t.label}</a></td><td>${methodLabel(m.method)}</td>
             <td class="num">${m.n}</td><td class="num">${m.r2.toFixed(3)}</td><td class="num err"><span class="scale-dot" style="background:${lossColor(m.loo * 100, gate)}"></span>${pct(m.loo)}</td><td class="num">${m.n_used}</td></tr>`;
       })}</tbody></table>${!all && rows.length > LIST_ROWS ? html`<button type="button" class="btn more-maps" @click=${() => swap($("#maps"), mapList(cap, true))}>Show all ${rows.length} mappings</button>` : nothing}`;
   }
@@ -118,13 +118,15 @@ export function renderCalibration(data, arg, signal) {
   }).catch(() => { if (!signal.aborted) render(html`<p class="muted">The cross-domain fits could not be loaded.</p>`, sum); });
 }
 
-// data: the calibration with its points and curve, the estimates it made and its reverse (data/calibration/{id}.json)
+// data: the calibration with its points and curve, the estimates it made and its reverse (data/calibration/{from}/to/{to}.json)
 export function renderMapping(data) {
   if (!data) return renderNotFound("No such mapping.");
   const m = data.mapping, reverse = data.reverse;
   const f = ix.bench.get(m.from), t = ix.bench.get(m.to);
-  setMeta(`${f.label} → ${t.label} calibration`, `How ${f.label} scores predict ${t.label}: the fitted ${methodLabel(m.method)} curve, the models it was fitted on and its cross-validated error.`);
   const ests = remember(data.estimates);
+  // indexed only if it makes estimates (as the server's page, src/Pages.php)
+  setMeta(`${f.label} → ${t.label} calibration`, `How ${f.label} scores predict ${t.label}: the fitted ${methodLabel(m.method)} curve, the models it was fitted on and its cross-validated error.`,
+    ests.length ? undefined : null);
 
   // plot geometry
   const W = 720, H = 460, L = 56, R = 18, T = 18, B = 50;
@@ -166,7 +168,7 @@ export function renderMapping(data) {
       <text class="lbl" transform="translate(16 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle">${t.label} score (%)</text>
     </svg>`;
 
-  const estRows = ests.map((s) => {   // highest first (data/calibration/{id}.json)
+  const estRows = ests.map((s) => {   // highest first (data/calibration/{from}/to/{to}.json)
     const mod = ix.model.get(s.m);
     return html`<tr><td>${dot(mod)} ${modelLink(mod)}</td><td class="num">${pct(s.via.from[0].v)}%</td><td class="num"><i>≈${pct(s.v)}%</i></td><td>${confidenceFlag(s.tier)}${s.x ? html` <span class="flag x">extrapolated</span>` : nothing}</td></tr>`;
   });
@@ -190,13 +192,13 @@ export function renderMapping(data) {
           <p class="muted" style="font-size:.8rem;margin:.4rem 0 0">x and y as fractions (0–1).</p>
           <dl class="kv" style="margin-top:1rem">
             <dt>paired models</dt><dd>${m.n}</dd>
-            <dt>R²</dt><dd>${m.r2.toFixed(3)}</dd>
+            <dt>R²</dt><dd>${m.r2 == null ? "—" : m.r2.toFixed(3)}</dd>
             <dt>in-sample RMSE</dt><dd>${pct(m.rmse)} pp</dd>
-            <dt>LOO-CV error</dt><dd><b>${pct(m.loo)} pp</b></dd>
+            <dt>LOO-CV error</dt><dd><b>${m.loo == null ? "—" : pct(m.loo) + " pp"}</b></dd>
             <dt>fitted x-range</dt><dd>${m.range ? `${pct(m.range[0])}–${pct(m.range[1])}%` : "—"}</dd>
             <dt>estimates made</dt><dd>${ests.length}</dd>
           </dl>
-          ${reverse ? html`<p style="margin-top:1rem"><a class="btn-link" href="${mappingHref(reverse.id)}">Reverse direction: ${t.label} → ${f.label} (${pct(reverse.loo)} pp) →</a></p>` : nothing}
+          ${reverse ? html`<p style="margin-top:1rem"><a class="btn-link" href="${mappingHref(m.to, m.from)}">Reverse direction: ${t.label} → ${f.label} (${pct(reverse.loo)} pp) →</a></p>` : nothing}
           ${estRows.length ? html`<div class="list-wrap" style="margin-top:1rem"><table class="list"><thead><tr><th>Estimated model</th><th style="text-align:right">${f.label}</th><th style="text-align:right">${t.label}</th><th>Confidence</th></tr></thead><tbody>${estRows}</tbody></table></div>` : nothing}
         </div>
       </div></div>`);

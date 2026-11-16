@@ -43,6 +43,8 @@ export function load(url) {
 }
 // each page's data (src/Site.php)
 export const boardUrl = (key) => `/data/b/${key.split("/").map(encodeURIComponent).join("/")}.json`;
+// one calibration's data, by its path's argument ({from key}/to/{to key}, decoded)
+export const mappingUrl = (pair) => `/data/calibration/${pair.split("/").map(encodeURIComponent).join("/")}.json`;
 export const modelUrl = (slug) => `/data/model/${encodeURIComponent(slug)}.json`;
 export const scoreUrl = (s) => `/data/score/${s.m}/${s.b}.json`;
 
@@ -99,9 +101,11 @@ export const visible = (s) =>
   s.s === "m" || (prefs.show === "all") || (prefs.show === "reliable" && s.tier !== "low");
 
 // the site's paths
-export const benchHref = (b) => `/b/${b.key.split("/").map(encodeURIComponent).join("/")}`;
+const keyPath = (key) => key.split("/").map(encodeURIComponent).join("/");   // each segment escaped (a key may hold a '#')
+export const benchHref = (b) => `/b/${keyPath(b.key)}`;
 export const modelHref = (m) => `/model/${encodeURIComponent(m.slug)}`;
-export const mappingHref = (id) => `/calibration/${id}`;
+// a calibration's page, by its pair of benchmarks (ids): the mapping ids change with every rebuild
+export const mappingHref = (from, to) => `/calibration/${keyPath(ix.bench.get(from).key)}/to/${keyPath(ix.bench.get(to).key)}`;
 
 // --- pages ------------------------------------------------------------------
 // title, description and canonical path of the current page, for search engines and tabs;

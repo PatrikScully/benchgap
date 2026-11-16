@@ -14,14 +14,14 @@
  *   /compare                two models side by side, or one and the frontier model closest to it or the model just below it
  *   /model/<slug>           one model across all benchmarks
  *   /calibration            predictability matrix + list of mappings
- *   /calibration/<id>       one fitted mapping (scatter + curve)
+ *   /calibration/<from>/to/<to>  one fitted mapping (scatter + curve), by its benchmarks' keys
  *   /multivariate           each benchmark from several others (fit + predicted vs measured)
  *   /harness-tax            how harnesses disagree about the same models (measured scores only)
  *   /method                 methodology
  *   /publications           the papers behind the method, and how benchgap relates
  *   /api                    public API documentation (api/v1/)
  */
-import { $, main, load, boardUrl, modelUrl, setSite, drawn, go } from "./js/core.js";
+import { $, main, load, boardUrl, modelUrl, mappingUrl, setSite, drawn, go } from "./js/core.js";
 import { hideTip } from "./js/tip.js";
 import { centerIn, pillNav, renderNotFound, renderError } from "./js/ui.js";
 import { initChrome } from "./js/search.js";
@@ -49,7 +49,7 @@ const PAGES = [
   { re: /^\/matrix$/, nav: "matrix", code: lazy(() => import("./js/pages/matrix.js")), render: "renderMatrix", data: () => "/data/matrix.json" },
   { re: /^\/compare(?:\/.*)?$/, nav: "compare", code: lazy(() => import("./js/pages/compare.js")), render: "renderCompare", data: () => "/data/compare.json" },
   { re: /^\/calibration$/, nav: "calibration", code: calibration, render: "renderCalibration", data: () => "/data/calibration.json" },
-  { re: /^\/calibration\/(\d+)$/, nav: "calibration", code: calibration, render: "renderMapping", data: (id) => `/data/calibration/${id}.json` },
+  { re: /^\/calibration\/([^/]+\/[^/]+\/to\/[^/]+\/[^/]+)$/, nav: "calibration", code: calibration, render: "renderMapping", data: mappingUrl },
   { re: /^\/multivariate$/, nav: "multivariate", code: lazy(() => import("./js/pages/multivariate.js")), render: "renderMultivariate", data: () => "/data/multivariate.json" },
   { re: /^\/harness-tax$/, nav: "harness-tax", code: lazy(() => import("./js/pages/harness-tax.js")), render: "renderHarnessTax", data: () => "/data/harness-tax.json" },
   { re: /^\/method$/, nav: "method", code: lazy(() => import("./js/pages/method.js")), render: "renderMethod" },

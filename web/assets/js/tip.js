@@ -16,7 +16,7 @@ export const sourceList = (s, link) =>
 // the model's name, heading the sheet (the hover tooltip sits next to it)
 const modelLine = (s) => html`<div class="h3">${ix.model.get(s.m).name}</div>`;
 // the calibration an estimate came from, if it came from a single one
-export const fitHref = (s) => (s.s === "e" && s.via && s.via.kind === "uni" ? mappingHref(s.via.mapping) : "");
+export const fitHref = (s) => (s.s === "e" && s.via && s.via.kind === "uni" ? mappingHref(s.via.from[0].b, s.b) : "");
 
 function describeEstimate(s, link) {
   const b = ix.bench.get(s.b);

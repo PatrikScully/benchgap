@@ -158,7 +158,8 @@ final class Pages
             // the home benchmark's page is the home page's (its canonical URL is /)
             ...array_column(array_diff_key($this->listed, [$this->home => true]), 'page'),
             ...array_column($this->listedModels, 'page'),
-            ...array_column($this->api->mappings()['mappings'], 'page'),
+            // only the calibrations that make estimates: the others are noindex (mapping())
+            ...array_column(array_filter($this->api->mappings()['mappings'], fn ($m) => $m['n_estimates'] > 0), 'page'),
         ];
         $lastmod = substr($this->index['generated_at'] ?? '', 0, 10);
         $xml = new \XMLWriter();
@@ -388,7 +389,8 @@ final class Pages
         $points = array_map(fn ($p) => [$this->link($this->models[$p['model']]), self::pct($p['x']) . '%', self::pct($p['y']) . '%'], $m['points']);
         return $this->result("$f → $t calibration",
             "How $f scores predict $t: the fitted {$m['method_name']} curve, the models it was fitted on and its cross-validated error.",
-            "/calibration/$id",
+            // indexed only if it makes estimates: the other calibrations are many and alike
+            $m['n_estimates'] > 0 ? self::path($m['page']) : null,
             $this->header('Calibration', "$f → $t", '<p class="lede">' . self::esc($lead) . '</p>')
             . ($rows ? $this->table(['Estimated model', $f, $t, 'Source'], $rows) : '')
             . '<section class="section"><h2 class="h2">Fitted on</h2>' . $this->table(['Model', $f, $t], $points) . '</section>');

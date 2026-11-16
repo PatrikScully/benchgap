@@ -13,6 +13,7 @@ import socket
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -242,7 +243,9 @@ def test_page_data_slices_the_site_data(server):
     assert [m["id"] for m in maps] == [m["id"] for m in sorted(
         (m for m in whole["mappings"] if m["from"] in listed and m["to"] in listed), key=lambda m: m["loo"])]
     assert "points" not in maps[0] and "curve" not in maps[0]
-    one = get_json(server, f"/data/calibration/{maps[0]['id']}.json")
+    # by its pair of benchmarks' keys: the ids change with every rebuild
+    key = {b["id"]: b["key"] for b in whole["benchmarks"]}
+    one = get_json(server, f"/data/calibration/{key[maps[0]['from']]}/to/{key[maps[0]['to']]}.json")
     assert one["mapping"] == next(m for m in whole["mappings"] if m["id"] == maps[0]["id"])
     assert one["estimates"] == highest_first(s for s in scores if s["s"] == "e" and s["via"]["kind"] == "uni" and s["via"]["mapping"] == maps[0]["id"])
 
@@ -341,7 +344,7 @@ def test_page_data_slices_the_site_data(server):
     ranked_dense = [g for g in general if g[0] in dense]
     assert compare["frontier"] == ranked_dense[: max(1, math.ceil(len(ranked_dense) / 10))]
 
-    for path in ["/data/b/no-such/bench.json", "/data/model/no-such-model.json", "/data/calibration/999999.json", "/data/score/0/0.json"]:
+    for path in ["/data/b/no-such/bench.json", "/data/model/no-such-model.json", "/data/calibration/999999.json", "/data/calibration/no-such/bench/to/no-such/other.json", "/data/score/0/0.json"]:
         with pytest.raises(urllib.error.HTTPError) as err:
             get(server, path)
         assert err.value.code == 404 and err.value.headers["Content-Type"].startswith("application/json")
@@ -411,7 +414,9 @@ def test_revalidation(server):
 def test_pages_and_sitemap(server):
     # every page of the site is index.html at its own path, with its own head and content
     model = get_json(server, "/api/v1/models.json")["models"][0]
-    mapping = get_json(server, "/api/v1/mappings.json")["mappings"][0]
+    mappings = get_json(server, "/api/v1/mappings.json")["mappings"]
+    mapping = next(m for m in mappings if m["n_estimates"] > 0)
+    unused = next(m for m in mappings if m["n_estimates"] == 0)
     pages = {
         "/": "LLM Benchmark Leaderboard with Estimated Scores",
         "/matrix": "LLM benchmark score matrix",
@@ -422,7 +427,7 @@ def test_pages_and_sitemap(server):
         "/multivariate": "Multivariate LLM benchmark predictions",
         "/harness-tax": "The harness tax: how much harnesses disagree",
         "/publications": "Publications: the research behind benchgap",
-        f"/calibration/{mapping['id']}": "calibration",
+        urllib.parse.urlsplit(mapping["page"]).path: "calibration",
         "/b/aa-terminal-bench21/current": "AA Terminal-Bench 2.1 leaderboard",
         f"/model/{model['slug']}": f"{model['name']} benchmark scores",
     }
@@ -503,7 +508,7 @@ def test_pages_and_sitemap(server):
     _, scoped = get(server, f"/compare/{model['slug']}/from/{provider}")
     assert "rank #" in scoped
     assert f"<title>{model['name']} vs {pick(model['slug'], provider)['name']} benchmark scores · benchgap</title>" in scoped
-    for path in ["/b/no-such/benchmark", "/model/no-such-model", "/calibration/999999", "/no-such-page",
+    for path in ["/b/no-such/benchmark", "/model/no-such-model", "/calibration/999999", "/calibration/no-such/bench/to/no-such/other", "/no-such-page",
                  "/compare/no-such-model", f"/compare/{model['slug']}/{model['slug']}",
                  f"/compare/{model['slug']}/from/no-such-provider"]:
         with pytest.raises(urllib.error.HTTPError) as err:
@@ -516,12 +521,16 @@ def test_pages_and_sitemap(server):
     index = get_json(server, "/api/v1/")
     n = index["counts"]
     # the home benchmark's own page is not listed: its canonical URL is the home page's
-    assert sitemap.count("<loc>") == 9 + n["benchmarks"] - 1 + n["models"] + n["mappings"]
+    # and of the calibrations only those that make estimates: the others are noindex
+    assert sitemap.count("<loc>") == 9 + n["benchmarks"] - 1 + n["models"] + sum(m["n_estimates"] > 0 for m in mappings)
+    assert f"<loc>{mapping['page']}</loc>" in sitemap and f"<loc>{unused['page']}</loc>" not in sitemap
+    quiet = get(server, urllib.parse.urlsplit(unused["page"]).path)[1]
+    assert '<meta name="robots" content="noindex">' in quiet and "Fitted on" in quiet
     assert f"<loc>{model['page']}</loc>" in sitemap and "<lastmod>" in sitemap
     home = get_json(server, "/data/site.json")["meta"]["home"]
     assert f"<loc>https://benchgap.net/b/{home}</loc>" not in sitemap
     # every calibration page lists the models it was fitted on, estimates or not
-    page = get(server, f"/calibration/{mapping['id']}")[1]
+    page = get(server, urllib.parse.urlsplit(mapping["page"]).path)[1]
     assert "<h2 class=\"h2\">Fitted on</h2>" in page and page.count("<tr>") >= mapping["n_models"] + 1
 
 

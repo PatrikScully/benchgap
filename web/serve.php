@@ -229,6 +229,12 @@ function data(string ...$parts): string
     return '/data/' . implode('/', array_map('rawurlencode', $parts)) . '.json';
 }
 
+// the calibration a /calibration/{fn}/{fv}/to/{tn}/{tv} path names; null if there is none
+function mappingId(array $a): ?int
+{
+    return api()->mappingId("{$a['fn']}/{$a['fv']}", "{$a['tn']}/{$a['tv']}");
+}
+
 $app = AppFactory::create();
 $app->add(markdown(...));
 $app->add(cached(...));
@@ -267,8 +273,8 @@ $app->group('/data', function (RouteCollectorProxy $data) {
     $data->get('/compare.json', fn (Request $rq, Response $rs) => send($rs, site()->compare()));
     $data->get('/harness-tax.json', fn (Request $rq, Response $rs) => send($rs, site()->harnessTax()));
     $data->get('/api.json', fn (Request $rq, Response $rs) => send($rs, site()->api()));
-    $data->get('/calibration/{id:[0-9]+}.json', fn (Request $rq, Response $rs, array $a) =>
-        send($rs, found(site()->mapping((int) $a['id']), $rq)));
+    $data->get('/calibration/{fn}/{fv}/to/{tn}/{tv}.json', fn (Request $rq, Response $rs, array $a) =>
+        send($rs, found(site()->mapping(mappingId($a) ?? 0), $rq)));
 });
 $app->get('/sitemap.xml', fn (Request $rq, Response $rs) => send($rs, pages()->sitemap(), 'application/xml'));
 $app->get('/llms.txt', fn (Request $rq, Response $rs) => send($rs, pages()->llms(), 'text/markdown'));
@@ -291,8 +297,10 @@ $app->get('/compare/{a:[^/]+}/{how:from|below}[/{provider:[^/]+}]', fn (Request 
 $app->get('/compare/{a:[^/]+}/{b:[^/]+}', fn (Request $rq, Response $rs, array $a) =>
     page($rq, $rs, fn (Pages $p) => $p->compare($a['a'], $a['b']), 'compare', data('compare')));
 $app->get('/calibration', fn (Request $rq, Response $rs) => page($rq, $rs, fn (Pages $p) => $p->calibration(), 'calibration', data('calibration')));
-$app->get('/calibration/{id:[0-9]+}', fn (Request $rq, Response $rs, array $a) =>
-    page($rq, $rs, fn (Pages $p) => $p->mapping((int) $a['id']), 'calibration', data('calibration', $a['id'])));
+// one calibration, by its pair of benchmarks (their ids change with every rebuild)
+$app->get('/calibration/{fn}/{fv}/to/{tn}/{tv}', fn (Request $rq, Response $rs, array $a) =>
+    page($rq, $rs, fn (Pages $p) => $p->mapping(mappingId($a) ?? 0), 'calibration',
+        data('calibration', $a['fn'], $a['fv'], 'to', $a['tn'], $a['tv'])));
 $app->get('/multivariate', fn (Request $rq, Response $rs) => page($rq, $rs, fn (Pages $p) => $p->multivariate(), 'multivariate', data('multivariate')));
 $app->get('/harness-tax', fn (Request $rq, Response $rs) => page($rq, $rs, fn (Pages $p) => $p->harnessTax(), 'harness-tax', data('harness-tax')));
 $app->get('/method', fn (Request $rq, Response $rs) => page($rq, $rs, fn (Pages $p) => $p->methodPage(), 'method'));

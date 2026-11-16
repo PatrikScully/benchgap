@@ -18,7 +18,7 @@ namespace Benchgap;
  *   an estimate's details come from score/{m}/{b}.json
  * - calibration.json: the calibrations between listed benchmarks, without
  *   their points and curves, lowest error first
- * - calibration/{id}.json: one calibration with its points, curve and estimates (highest first)
+ * - calibration/{from key}/to/{to key}.json: one calibration with its points, curve and estimates (highest first)
  * - cross.json: the cross-domain fits (Snapshot's compact rows) between listed benchmarks
  *   of different capabilities, and their summary by capability pair; never used for estimates
  * - multivariate.json: the multivariate view's fits of listed benchmarks from listed ones;

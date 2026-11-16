@@ -284,6 +284,22 @@ final class Api
         ];
     }
 
+    /**
+     * The id of the calibration from one benchmark (key) to another; null if there is none.
+     * Ids are renumbered whenever the data is rebuilt, so the pages are addressed by the pair
+     */
+    public function mappingId(string $from, string $to): ?int
+    {
+        $f = $this->benchByKey[$from]['id'] ?? null;
+        $t = $this->benchByKey[$to]['id'] ?? null;
+        foreach ($this->mapping as $id => $m) {
+            if ($m['from'] === $f && $m['to'] === $t) {
+                return $id;
+            }
+        }
+        return null;
+    }
+
     /** One mapping with its points, curve and the estimates it produced. */
     public function mapping(int $id): ?array
     {
@@ -400,7 +416,7 @@ final class Api
             'train_range' => $m['range'],
             'n_estimates' => $m['n_used'],
             'url' => self::URL . "/mappings/{$m['id']}.json",
-            'page' => self::SITE_URL . "/calibration/{$m['id']}",
+            'page' => self::SITE_URL . '/calibration/' . self::pairPath($this->bench[$m['from']]['key'], $this->bench[$m['to']]['key']),
         ];
         if ($withPoints) {
             $out['points'] = array_map(
@@ -422,6 +438,12 @@ final class Api
     public static function keyPath(string $key): string
     {
         return implode('/', array_map('rawurlencode', explode('/', $key)));
+    }
+
+    /** a calibration's address under /calibration (and data/calibration): {from key}/to/{to key} */
+    public static function pairPath(string $from, string $to): string
+    {
+        return self::keyPath($from) . '/to/' . self::keyPath($to);
     }
 
     private static function pp(?float $x): ?float

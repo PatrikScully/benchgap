@@ -1,0 +1,5 @@
+# numpy and scipy for the CI jobs, pinned: the fit cache is keyed on their versions
+# (src/benchgap/cache.py), so a new release would refit everything from scratch, which takes
+# hours (2026-11-16). Raise them on purpose, expecting the next daily run to start cold.
+numpy==2.5.5
+scipy==1.18.1

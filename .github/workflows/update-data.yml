@@ -40,10 +40,12 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-          cache-dependency-glob: pyproject.toml
+          cache-dependency-glob: |
+            pyproject.toml
+            constraints.txt
 
       - name: Install benchgap
-        run: uv venv --python 3.12 && uv pip install .
+        run: uv venv --python 3.12 && uv pip install . -c constraints.txt
 
       - name: Download BenchLM's results
         run: .venv/bin/python scripts/build_seed.py --fetch

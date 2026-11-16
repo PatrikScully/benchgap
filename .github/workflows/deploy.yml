@@ -37,12 +37,14 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-          cache-dependency-glob: pyproject.toml
+          cache-dependency-glob: |
+            pyproject.toml
+            constraints.txt
 
       # on the readable assets, before they are minified
       - name: Run the tests
         run: |
-          uv venv --python 3.12 && uv pip install ".[dev]"
+          uv venv --python 3.12 && uv pip install ".[dev]" -c constraints.txt
           .venv/bin/python -m pytest -q
         env:
           PYTHONWARNINGS: ignore

@@ -3,7 +3,7 @@
     {
       "family_id": "terminal-bench-2-1", "label": "Terminal-Bench 2.1", "capability": "agentic-terminal", "tier": "agentic", "same_item_set": "verified", "status": "active",
       "versions": [
-        { "name": "terminalbench21", "harness": "published" },
+        { "name": "terminal-bench#terminal-bench-2-1", "harness": "published" },
         { "name": "vals-terminal-bench21", "harness": "vals-ai" },
         { "name": "aa-terminal-bench21", "harness": "artificial-analysis" }
       ]
@@ -11,7 +11,7 @@
     {
       "family_id": "terminal-bench-4-0", "label": "Terminal-Bench 4.0", "capability": "agentic-terminal", "tier": "agentic", "same_item_set": "verified", "status": "active",
       "versions": [
-        { "name": "terminal-bench-4", "harness": "published" },
+        { "name": "terminal-bench", "harness": "published" },
         { "name": "aa-terminal-bench4", "harness": "artificial-analysis" }
       ]
     },
@@ -102,8 +102,8 @@
       "family_id": "terminal-bench-3", "label": "Terminal-Bench 3", "capability": "agentic-terminal", "tier": "agentic", "same_item_set": "verified", "status": "candidate",
       "audit_note": "Overlap currently 0 shared models; keep registered, exclude from aggregates.",
       "versions": [
-        { "name": "terminal-bench-3", "harness": "published" },
-        { "name": "terminal-bench3", "harness": "artificial-analysis" }
+        { "name": "terminal-bench#terminal-bench-3-0", "harness": "published" },
+        { "name": "terminal-bench3", "harness": "published" }
       ]
     }
   ]

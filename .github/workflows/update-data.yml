@@ -95,10 +95,18 @@ jobs:
 
       # a registered benchmark that BenchLM dropped or renamed stops the analysis: the
       # day's data is loaded without it (its tables empty) rather than not at all
+      # the step cannot fail the run, so its failure is put on the run's summary as a warning
       - name: Measure the harness tax
         continue-on-error: true
-        run: .venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" harness-tax
-          --output data/harness_tax.json --history data/harness_tax_history.jsonl
+        run: |
+          if out=$(.venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" harness-tax \
+              --output data/harness_tax.json --history data/harness_tax_history.jsonl 2>&1); then
+            echo "$out"
+          else
+            echo "$out"
+            echo "::warning title=Harness tax not measured::$(tail -n 1 <<< "$out"); the data is loaded with the harness-tax tables empty"
+            exit 1
+          fi
 
       - name: Save the harness-tax history
         if: always() && hashFiles('data/harness_tax_history.jsonl') != ''

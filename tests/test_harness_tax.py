@@ -262,10 +262,10 @@ def test_history_appends_per_run(tmp_path):
 # (responses were size-capped), so a pair is checked tightly only where the overlap
 # has not grown since (data_retrieved drifts daily)
 REFERENCE = [
-    ("terminal-bench-2-1", "terminalbench21", "vals-terminal-bench21", 29, 12.1, 0.512),
+    ("terminal-bench-2-1", "terminal-bench#terminal-bench-2-1", "vals-terminal-bench21", 29, 12.1, 0.512),
     ("terminal-bench-2-1", "vals-terminal-bench21", "aa-terminal-bench21", 11, 9.8, 0.873),
-    ("terminal-bench-2-1", "terminalbench21", "aa-terminal-bench21", 10, 3.3, 0.889),
-    ("terminal-bench-4-0", "terminal-bench-4", "aa-terminal-bench4", 11, 3.9, 0.818),
+    ("terminal-bench-2-1", "terminal-bench#terminal-bench-2-1", "aa-terminal-bench21", 10, 3.3, 0.889),
+    ("terminal-bench-4-0", "terminal-bench", "aa-terminal-bench4", 11, 3.9, 0.818),
     ("gpqa-diamond", "gpqa-diamond", "vals-gpqa-diamond", 23, 1.4, 0.684),
     ("mmmu-pro", "mmmu-pro", "aa-mmmu-pro", 32, 2.1, 0.671),
     ("livecodebench", "livecodebench-v6", "valslivecodebench", 4, 3.3, -0.167),

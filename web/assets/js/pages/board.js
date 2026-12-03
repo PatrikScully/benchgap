@@ -88,14 +88,14 @@ function hero() {
       </section>`;
 }
 
-// "As of …, the highest measured score on X is …": the leaderboard's lede (Pages::benchmarkLead)
+// "As of …, the highest measured score on X is …": the leaderboard's lede (Pages::benchmarkLead),
+// its top score and model in bold
 function benchLead(b, scores) {
   const top = scores.find((s) => s.s === "m");   // scores come highest first
   const n = b.n_estimated;
-  return [
-    top ? `As of ${D.meta.retrieved_at}, the highest measured score on ${b.label} is ${pct(top.v)}% by ${ix.model.get(top.m).name}.` : "",
-    n ? `${n === 1 ? "1 more model has an estimated score" : `${n} more models have estimated scores`}, calibrated from the benchmarks they were measured on.` : "",
-  ].filter(Boolean).join(" ");
+  const more = n === 1 ? "1 more model has an estimated score" : `${n} more models have estimated scores`;
+  return html`${top ? html`As of ${D.meta.retrieved_at}, the highest measured score on ${b.label} is <b>${pct(top.v)}%</b> by <b>${ix.model.get(top.m).name}</b>. ` : nothing}${n
+    ? `${more}, calibrated from the benchmarks they were measured on.` : nothing}`;
 }
 
 let board = null;   // the open benchmark and its scores
@@ -133,14 +133,14 @@ function boardBody(b, all) {
   const nLow = all.filter((s) => s.s === "e" && s.tier === "low").length;
   return html`
       ${fresh(b.id, html`<div class="board-head fresh">
-        <div>
-          <div class="eyebrow">${capLabel(b.capability)}</div>
-          <h2 class="h2" style="margin-top:.4rem">${b.label}</h2>
-        </div>
-        <div class="src">${b.n_measured} measured · <i>${nEst} estimated</i>${nLow ? ` (${nLow} low confidence)` : ""}
-          ${b.source_url ? html` · source: <a href="${b.source_url}" rel="noopener" target="_blank">${host(b.source_url)}</a>` : nothing}</div>
+        <div class="eyebrow">${capLabel(b.capability)}</div>
+        <h2 class="h2">${b.label}</h2>
       </div>
-      <p class="lede board-lead fresh">${benchLead(b, all)}</p>`)}
+      <div class="board-intro fresh">${b.description ? html`<p class="board-about">${b.description}</p>` : nothing}<div class="board-facts">
+        <p class="board-lead">${benchLead(b, all)}</p>
+        <div class="src">${b.n_measured} measured · <i>${nEst} estimated</i>${nLow ? ` (${nLow} low confidence)` : ""}${b.source_url
+          ? html` · source: <a href="${b.source_url}" rel="noopener" target="_blank">${host(b.source_url)}</a>` : nothing}</div>
+      </div></div>`)}
       <div class="controls">${showSeg(() => { flip($("#board-sec"), ".row", draw); })}</div>
       ${legend()}
       <div id="board-rows">${boardRows(b, all)}</div>

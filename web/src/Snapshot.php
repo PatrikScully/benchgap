@@ -93,9 +93,11 @@ final class Snapshot
     /** The data document for the database behind $db. */
     public static function build(PDO $db): array
     {
+        // a database loaded before benchmarks had descriptions has no such column
+        $description = self::hasColumn($db, 'benchmarks', 'description') ? 'b.description' : 'NULL AS description';
         $versions = $db->query(
-            'SELECT v.id, v.version, v.harness, v.source_url, b.name AS benchmark, b.capability, b.label, b.featured'
-            . ' FROM benchmark_versions v JOIN benchmarks b ON b.id = v.benchmark_id'
+            'SELECT v.id, v.version, v.harness, v.source_url, b.name AS benchmark, b.capability, b.label, b.featured, '
+            . $description . ' FROM benchmark_versions v JOIN benchmarks b ON b.id = v.benchmark_id'
         )->fetchAll();
         $rank = array_flip(array_keys(self::CAPABILITY_LABELS));
         usort($versions, fn ($a, $b) => [$rank[$a['capability']] ?? 99, $a['benchmark'], $a['version']]
@@ -111,6 +113,8 @@ final class Snapshot
                 'capability' => $r['capability'],
                 'harness' => $r['harness'],
                 'source_url' => $r['source_url'],
+                // what the benchmark is about (BenchLM's description; scripts/build_seed.py)
+                'description' => $r['description'],
                 // the original benchmarks, which the leaderboard picker shows first (scripts/build_seed.py)
                 'featured' => (bool) $r['featured'],
             ];
@@ -615,6 +619,16 @@ final class Snapshot
     {
         try {
             $db->query("SELECT 1 FROM $table LIMIT 1");
+            return true;
+        } catch (PDOException) {
+            return false;
+        }
+    }
+
+    private static function hasColumn(PDO $db, string $table, string $column): bool
+    {
+        try {
+            $db->query("SELECT $column FROM $table LIMIT 1");
             return true;
         } catch (PDOException) {
             return false;

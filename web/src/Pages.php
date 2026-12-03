@@ -140,7 +140,11 @@ final class Pages
         }
         foreach ($this->listed as $key => $b) {
             $scores = $this->api->benchmark($key)['scores'];
-            array_push($lines, '', "## {$b['label']}", '', $this->benchmarkLead($b, $scores), '', "Page: {$b['page']}", '',
+            array_push($lines, '', "## {$b['label']}", '');
+            if ($b['description']) {
+                array_push($lines, $b['description'], '');
+            }
+            array_push($lines, $this->benchmarkLead($b, $scores), '', "Page: {$b['page']}", '',
                 '| # | Model | Score | Source |', '|---:|---|---:|---|');
             foreach ($scores as $i => $s) {
                 $name = self::cell($this->models[$s['model']]['name']);
@@ -199,7 +203,8 @@ final class Pages
             $rows[] = [$i + 1, $this->link($this->models[$s['model']]), self::pct($s['score']) . '%', self::source($s)];
         }
         $table = $this->table(['#', 'Model', 'Score', 'Source'], $rows);
-        $lead = '<p class="lede">' . self::esc($this->benchmarkLead($b, $scores)) . '</p>';
+        $about = $b['description'] ? '<p class="board-about">' . self::esc($b['description']) . '</p>' : '';
+        $lead = $about . '<p class="lede">' . self::esc($this->benchmarkLead($b, $scores)) . '</p>';
         $source = $b['source_url'] ? '<p>Measured scores: <a href="' . self::esc($b['source_url']) . '">' . self::esc(self::host($b['source_url'])) . '</a>.</p>' : '';
         $all = '<section class="section"><h2 class="h2">All leaderboards</h2>' . $this->benchmarkList() . '</section>';
         if ($home) {

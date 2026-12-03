@@ -14,7 +14,8 @@ def ingest_csv(conn: sqlite3.Connection, path: str | Path) -> int:
     Expected columns: model_slug, model_name, benchmark, version, capability,
     unit, harness, score, source_url, retrieved_at; optional: release (the
     model's release date), label (the benchmark's display name), featured
-    ("1": one of the benchmarks the site shows first)
+    ("1": one of the benchmarks the site shows first), description (what the
+    benchmark is about)
     """
     n = 0
     with open(path, newline="") as fh:
@@ -32,6 +33,7 @@ def ingest_csv(conn: sqlite3.Connection, path: str | Path) -> int:
                 row.get("unit") or "fraction",
                 row.get("label") or None,
                 row.get("featured") == "1",
+                row.get("description") or None,
             )
             set_measured_score(
                 conn,

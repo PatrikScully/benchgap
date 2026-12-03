@@ -348,6 +348,7 @@ final class Api
             'capability' => $b['capability'],
             'harness' => $b['harness'],
             'source_url' => $b['source_url'],
+            'description' => $b['description'],
             'n_measured' => $b['n_measured'],
             'n_estimated' => $b['n_estimated'],
             'listed' => $b['listed'],

@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS benchmarks (
     name       TEXT NOT NULL UNIQUE,
     capability TEXT NOT NULL DEFAULT 'general',
     label      TEXT,
-    featured   INTEGER NOT NULL DEFAULT 0
+    featured   INTEGER NOT NULL DEFAULT 0,
+    description TEXT
 );
 
 CREATE TABLE IF NOT EXISTS benchmark_versions (
@@ -216,6 +217,7 @@ MIGRATIONS = [
     ("benchmarks", "capability", "ALTER TABLE benchmarks ADD COLUMN capability TEXT NOT NULL DEFAULT 'general'"),
     ("benchmarks", "label", "ALTER TABLE benchmarks ADD COLUMN label TEXT"),
     ("benchmarks", "featured", "ALTER TABLE benchmarks ADD COLUMN featured INTEGER NOT NULL DEFAULT 0"),
+    ("benchmarks", "description", "ALTER TABLE benchmarks ADD COLUMN description TEXT"),
     ("benchmark_versions", "unit", "ALTER TABLE benchmark_versions ADD COLUMN unit TEXT NOT NULL DEFAULT 'fraction'"),
     ("scores", "multi_mapping_id", "ALTER TABLE scores ADD COLUMN multi_mapping_id INTEGER REFERENCES multi_mappings(id) ON DELETE SET NULL"),
 ]
@@ -239,6 +241,7 @@ def get_or_create_benchmark(
     capability: str = "general",
     label: Optional[str] = None,
     featured: bool = False,
+    description: Optional[str] = None,
 ) -> int:
     conn.execute(
         "INSERT OR IGNORE INTO benchmarks (name, capability) VALUES (?, ?)",
@@ -252,6 +255,8 @@ def get_or_create_benchmark(
         conn.execute("UPDATE benchmarks SET label = ? WHERE name = ?", (label, name))
     if featured:
         conn.execute("UPDATE benchmarks SET featured = 1 WHERE name = ?", (name,))
+    if description:
+        conn.execute("UPDATE benchmarks SET description = ? WHERE name = ?", (description, name))
     return conn.execute(
         "SELECT id FROM benchmarks WHERE name = ?", (name,)
     ).fetchone()["id"]
@@ -267,8 +272,9 @@ def get_or_create_version(
     unit: str = "fraction",
     label: Optional[str] = None,
     featured: bool = False,
+    description: Optional[str] = None,
 ) -> int:
-    bid = get_or_create_benchmark(conn, benchmark, capability, label, featured)
+    bid = get_or_create_benchmark(conn, benchmark, capability, label, featured, description)
     conn.execute(
         "INSERT OR IGNORE INTO benchmark_versions"
         " (benchmark_id, version, harness, unit, source_url) VALUES (?, ?, ?, ?, ?)",

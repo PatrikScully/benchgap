@@ -667,6 +667,13 @@
             ],
             "format": "uri"
           },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the benchmark measures, from BenchLM's benchmark descriptions (CC BY-NC 4.0, Data from BenchLM.ai)."
+          },
           "n_measured": {
             "type": "integer"
           },

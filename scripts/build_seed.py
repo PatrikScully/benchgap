@@ -5,11 +5,12 @@ Reads the BenchLM website data files (https://benchlm.ai/data, CC BY-NC 4.0,
 in long format, one row per measured score:
 
     model_slug,model_name,release,benchmark,version,label,featured,capability,
-    unit,harness,score,source_url,retrieved_at
+    unit,harness,score,source_url,retrieved_at,description
 
 models.json carries each model's measured benchmark results (BenchLM's own
 generated estimates are not in it); benchmarks.json names and describes each
-benchmark. Every BenchLM benchmark key becomes one benchmark version. Scores
+benchmark, and its description goes into the seed. Every BenchLM benchmark key
+becomes one benchmark version. Scores
 that are percentages, higher-is-better, are stored as fractions; Elo-style
 ratings, signed indexes, lower-is-better rates and counts are left out, since
 they cannot be calibrated against fraction-scale benchmarks.
@@ -117,6 +118,27 @@ def harness(meta: dict, key: str) -> str:
     return "published"
 
 
+def descriptions(items: list[dict]) -> dict[str, str]:
+    """What each benchmark is about, by BenchLM key.
+
+    The longest of a key's texts that is not a display-only note. A key listed under
+    two categories has two texts, and Artificial Analysis's and Vals AI's runs of a
+    benchmark BenchLM also lists (aaGpqaDiamond, gpqaDiamond) can take that
+    benchmark's: their own often only names who ran it ("An Artificial Analysis
+    GPQA Diamond score."), while a run with a fuller text of its own keeps it.
+    """
+    texts: dict[str, list[str]] = {}
+    for b in items:
+        if text := " ".join((b.get("description") or "").split()):
+            texts.setdefault(b["benchmarkKey"], []).append(text)
+    by_lower = {key.lower(): key for key in texts}
+    base = lambda key: by_lower.get(re.sub(r"^(?:aa|vals)(?=[A-Z0-9])", "", key).lower())  # noqa: E731
+    return {
+        key: max(found + texts.get(base(key), []), key=lambda t: ("display-only" not in t, len(t)))
+        for key, found in texts.items()
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--fetch", action="store_true", help="download the BenchLM files first")
@@ -125,7 +147,9 @@ def main() -> None:
         fetch()
 
     models = json.loads((SNAPSHOT / "models.json").read_text())
-    meta = {b["benchmarkKey"]: b for b in json.loads((SNAPSHOT / "benchmarks.json").read_text())["items"]}
+    items = json.loads((SNAPSHOT / "benchmarks.json").read_text())["items"]
+    meta = {b["benchmarkKey"]: b for b in items}
+    about = descriptions(items)
     retrieved = models["generatedAt"][:10]
 
     # every measured score, once per (model, benchmark key)
@@ -169,6 +193,7 @@ def main() -> None:
             "capability": capability(key, b, list(categories[key])),
             "harness": harness(b, key),
             "source_url": url,
+            "description": about.get(key, ""),
         }
 
     # two keys with one name (Terminal-Bench 2.1, published and run by Vals AI):
@@ -205,6 +230,7 @@ def main() -> None:
                 "score": f"{value / 100:.6f}",
                 "source_url": v["source_url"],
                 "retrieved_at": retrieved,
+                "description": v["description"],
             }
         )
 

@@ -350,6 +350,22 @@ def test_page_data_slices_the_site_data(server):
         assert err.value.code == 404 and err.value.headers["Content-Type"].startswith("application/json")
 
 
+def test_benchmark_descriptions(server):
+    """What a benchmark is about (the seed's description): in the site data, the API, under the
+    leaderboard's heading and in llms-full.txt; none for a benchmark without one."""
+    site = {b["key"]: b for b in get_json(server, "/data/site.json")["benchmarks"]}
+    key = "aa-terminal-bench21/current"
+    about = site[key]["description"]
+    assert about.startswith("Terminal-Bench 2.1 results") and site["critpt/current"]["description"] is None
+    assert get_json(server, f"/api/v1/benchmarks/{key}.json")["benchmark"]["description"] == about
+    # (escaped as Pages::esc does: htmlspecialchars with ENT_QUOTES)
+    esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#039;")  # noqa: E731
+    assert f'<p class="board-about">{esc(about)}</p>' in get(server, f"/b/{key}")[1]
+    home = site[get_json(server, "/data/site.json")["meta"]["home"]]
+    assert f'<p class="board-about">{esc(home["description"])}</p>' in get(server, "/")[1]
+    assert f"\n## {site[key]['label']}\n\n{about}\n\n" in get(server, "/llms-full.txt")[1]
+
+
 def test_api(server):
     index = get_json(server, "/api/v1/")
     assert index["api_version"] == "v1"

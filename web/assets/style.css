@@ -306,7 +306,7 @@ h1, h2, h3 { font-weight: 400; margin: 0; }
 .sw.measured { background: linear-gradient(90deg, #d97757 0 33%, #10a37f 33% 66%, #4285f4 66%); }
 .sw.high { background: repeating-linear-gradient(-45deg, var(--conf-high) 0 2px, transparent 2px 4.5px); box-shadow: inset 0 0 0 1.2px var(--conf-high); }
 .sw.medium { background: repeating-linear-gradient(-45deg, var(--conf-medium) 0 2px, transparent 2px 4.5px); box-shadow: inset 0 0 0 1.2px var(--conf-medium); }
-.sw.low { background: repeating-linear-gradient(-45deg, var(--conf-low) 0 1.3px, transparent 1.3px 5px); outline: 1.4px dashed var(--conf-low); outline-offset: 1px; }
+.sw.low { background: repeating-linear-gradient(-45deg, var(--conf-low) 0 1.3px, transparent 1.3px 5px); outline: 1.4px dashed var(--conf-low); outline-offset: -1.4px; }
 .legend .whisk { display: inline-block; width: 30px; height: 11px; vertical-align: -1px; margin-right: .4rem; position: relative; }
 .legend .whisk::before { content: ""; position: absolute; left: 0; right: 0; top: 5px; height: 1.4px; background: var(--ink-2); }
 .legend .whisk::after { content: ""; position: absolute; left: 0; right: 0; top: 1px; bottom: 1px; border-left: 1.4px solid var(--ink-2); border-right: 1.4px solid var(--ink-2); }
@@ -409,10 +409,24 @@ h1, h2, h3 { font-weight: 400; margin: 0; }
 }
 
 /* --- leaderboard ---------------------------------------------------------- */
-.board-head { display: flex; flex-wrap: wrap; gap: 1rem 2rem; align-items: end; justify-content: space-between; padding: 1.8rem 0 .4rem; }
-.board-head .src { font-size: .8rem; color: var(--muted); }
-.board-head .src a { color: var(--ink-2); }
-.board-lead { margin: .2rem 0 0; font-size: .98rem; }
+.board-head { padding: 1.2rem 0 .35rem; }
+.board-head .h2 { margin-top: .4rem; }
+.board-intro { display: grid; gap: .5rem 2rem; max-width: 68ch; }
+.board-about { margin: 0; font-size: .9rem; line-height: 1.5; color: var(--ink-2); }
+/* the board's numbers: the "As of ..." lede, then its counts and source, small and muted */
+.board-facts { font-size: .82rem; line-height: 1.45; color: var(--muted); }
+.board-facts .src { margin-top: .2rem; font-size: .78rem; }
+.board-facts .src a { color: var(--ink-2); }
+.board-lead { margin: 0; }
+.board-lead b { font-weight: 600; color: var(--ink); }
+/* wide screens: what the benchmark is about beside its numbers */
+@media (min-width: 900px) {
+  .board-intro:has(> .board-about) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); max-width: none; }
+  .board-about + .board-facts { padding-left: 1.2rem; border-left: 1px solid var(--rule); }
+}
+/* the leaderboard's filter and legend, closer together than elsewhere */
+#board-sec .controls { padding: .7rem 0 .5rem; }
+#board-sec .legend { padding: .5rem 0 .7rem; }
 .board { margin-top: .4rem; }
 .axis, .row { display: grid; grid-template-columns: 2.6rem minmax(150px, 290px) minmax(0, 1fr) 6.6rem; align-items: center; gap: 0 .8rem; }
 .axis { height: 26px; font: .7rem var(--mono); color: var(--faint); border-bottom: 1px solid var(--rule-strong); position: sticky; top: var(--topbar-h); background: var(--paper); z-index: 2; }
@@ -439,7 +453,7 @@ h1, h2, h3 { font-weight: 400; margin: 0; }
 .bar.e { background: repeating-linear-gradient(-45deg, var(--tc) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1.4px var(--tc); }
 .bar.e.high { --tc: var(--conf-high); }
 .bar.e.medium { --tc: var(--conf-medium); }
-.bar.e.low { --tc: var(--conf-low); background: repeating-linear-gradient(-45deg, var(--conf-low) 0 1.3px, transparent 1.3px 6px); box-shadow: none; outline: 1.4px dashed var(--conf-low); outline-offset: 1px; opacity: .85; }
+.bar.e.low { --tc: var(--conf-low); background: repeating-linear-gradient(-45deg, var(--conf-low) 0 1.3px, transparent 1.3px 6px); box-shadow: none; outline: 1.4px dashed var(--conf-low); outline-offset: -1.4px; opacity: .85; }
 .whisker { position: absolute; top: 3px; bottom: 3px; border-left: 1.4px solid var(--ink-2); border-right: 1.4px solid var(--ink-2); }
 /* a row kept for another benchmark or filter: its bar and whisker slide to the new score (its place, ui.js flip()) */
 .row .bar { transition: width .55s var(--ease); }
@@ -470,7 +484,6 @@ h1, h2, h3 { font-weight: 400; margin: 0; }
   .row .val { grid-row: 1; grid-column: 3; font-size: .92rem; }
   .row .rank { grid-row: 1 / 3; align-self: start; padding-top: 2px; font-size: .82rem; }
   .row .who a { font-size: .92rem; }
-  .board-head { padding-top: 1.6rem; }
   .board-head .h2 { font-size: 2.25rem; }
 }
 .empty { padding: 2rem 0; color: var(--muted); }

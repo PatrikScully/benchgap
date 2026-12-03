@@ -46,6 +46,10 @@ def test_ingest(conn):
         "SELECT label, featured FROM benchmarks WHERE name = 'aa-terminal-bench4'"
     ).fetchone()
     assert label == "AA Terminal-Bench 4.0" and featured == 1
+    # and so does what each benchmark is about, where BenchLM describes it
+    about = dict(conn.execute("SELECT name, description FROM benchmarks").fetchall())
+    assert about["aa-terminal-bench4"].startswith("The current Terminal-Bench release measures")
+    assert about["critpt"] is None
     # idempotent
     ingest_csv(conn, SEED)
     assert (

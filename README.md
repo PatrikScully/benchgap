@@ -353,7 +353,9 @@ New BenchLM benchmarks arrive with the daily update; `scripts/build_seed.py`
 sets each one's capability (`CAPABILITIES`) and which ones the leaderboard
 picker shows first (`FEATURED`). Any CSV with the seed's columns can be
 ingested too: `model_slug, model_name, release, benchmark, version, label,
-featured, capability, unit, harness, score, source_url, retrieved_at`. Then
+featured, capability, unit, harness, score, source_url, retrieved_at`, and
+optionally `description` (what the benchmark is about, shown under its
+leaderboard's heading). Then
 rerun `fit`, `multifit` and `gapfill` (and `crossfit`, `crossmultifit` for the
 website's views): mappings are fitted automatically for every same-capability
 version pair with at least 5 paired models.

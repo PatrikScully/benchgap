@@ -20,7 +20,7 @@
       "audit_note": "Confirm Vals 'swe-bench' runs the Verified subset before promoting to 'verified'.",
       "versions": [
         { "name": "swe-bench-verified", "harness": "published" },
-        { "name": "valsswebench", "harness": "vals-ai" }
+        { "name": "vals-swe-bench", "harness": "vals-ai" }
       ]
     },
     {
@@ -85,7 +85,7 @@
         { "name": "livecodebench", "harness": "published" },
         { "name": "livecodebench-v6", "harness": "published" },
         { "name": "livecodebench-pro", "harness": "published" },
-        { "name": "valslivecodebench", "harness": "vals-ai" },
+        { "name": "vals-livecodebench", "harness": "vals-ai" },
         { "name": "aa-live-code-bench", "harness": "artificial-analysis" }
       ]
     },

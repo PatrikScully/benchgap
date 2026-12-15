@@ -129,6 +129,15 @@ def cmd_harness_tax(args: argparse.Namespace) -> None:
         print(f"wrote {args.output}")
     if args.history:
         print(f"appended {args.history}")
+    for p in analysis["audit"]["registry"]:
+        print(f"registry: {p['family_id']}: {p['detail']}")
+    lost = harness_tax.unresolved(analysis)
+    if lost:
+        # stored all the same: the families that could be measured are not held back
+        sys.exit(
+            f"error: {len(lost)} registered benchmark{'s' if len(lost) != 1 else ''} left out of the harness tax"
+            f" ({', '.join(p['name'] for p in lost)}); update families.json"
+        )
 
 
 def cmd_holdout(args: argparse.Namespace) -> None:

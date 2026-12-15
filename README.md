@@ -329,8 +329,11 @@ mean |delta| by tier over reportable pairs only (active families, enough
 overlap, a known item set), with a verified-only headline set whose agentic
 vs tool-free ratio is the analysis's headline number.
 
-Everything is **measured scores only** - no estimate ever enters a delta, and
-a paired version with no measured scores fails the run loudly. Every
+Everything is **measured scores only** - no estimate ever enters a delta. A
+registered benchmark that the data no longer has costs its own family that one
+version and nothing else: a rename is followed when exactly one unregistered
+benchmark has the same harness and normalized name, anything else is left out,
+and `benchgap harness-tax` then stores the rest and exits with an error. Every
 per-model delta keeps both scores' retrieval dates and source URLs
 (`/api/v1/harness-tax/{family_id}.json`); a |delta| beyond 20 pp lands in the
 audit queue, as does any score outside [0, 1] (the pair is skipped). Each run

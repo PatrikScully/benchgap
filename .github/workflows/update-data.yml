@@ -93,10 +93,11 @@ jobs:
           key: harness-tax-history-${{ github.run_id }}
           restore-keys: harness-tax-history-
 
-      # a registered benchmark that BenchLM dropped or renamed stops the analysis: the
-      # day's data is loaded without it (its tables empty) rather than not at all
-      # the step cannot fail the run, so its failure is put on the run's summary as a warning
+      # a registered benchmark that BenchLM dropped or renamed costs its own family that one
+      # version: the rest is measured and loaded, and the step fails. The step cannot fail the
+      # run here (the data must load), so the run is failed after the load, at the end
       - name: Measure the harness tax
+        id: harness_tax
         continue-on-error: true
         run: |
           if out=$(.venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" harness-tax \
@@ -104,9 +105,11 @@ jobs:
             echo "$out"
           else
             echo "$out"
-            echo "::warning title=Harness tax not measured::$(tail -n 1 <<< "$out"); the data is loaded with the harness-tax tables empty"
+            echo "::warning title=Harness tax incomplete::$(tail -n 1 <<< "$out")"
             exit 1
           fi
+          # a rename that was followed loses nothing, but the registry should catch up
+          grep '^registry: ' <<< "$out" | sed 's/^registry: /::warning title=Harness tax registry::/' || true
 
       - name: Save the harness-tax history
         if: always() && hashFiles('data/harness_tax_history.jsonl') != ''
@@ -149,3 +152,10 @@ jobs:
             -o PubkeyAuthentication=no -o PreferredAuthentications=keyboard-interactive,password \
             "$SSH_USER@$SSH_HOST" "bash -c $(printf %q "$(cat scripts/load_database.sh)")" \
             < "$RUNNER_TEMP/benchgap.sql.gz"
+
+      # the data is loaded by now; a failed run is what GitHub sends a notification about
+      - name: Fail the run if the harness tax was incomplete
+        if: steps.harness_tax.outcome == 'failure'
+        run: |
+          echo "::error title=Harness tax incomplete::see the 'Measure the harness tax' step; the rest of the data was loaded"
+          exit 1

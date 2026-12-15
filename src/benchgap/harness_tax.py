@@ -14,6 +14,12 @@ agreeing on which harness scores higher) is a harness tax; a pair with only a
 spread of deltas is noise. The metrics (share over thresholds, Kendall tau-b,
 rank flips, a sign test against p = 0.5, directionality) separate the two.
 
+The registry names benchmarks by BenchLM's keys, which BenchLM renames and drops
+at will. A registered name the data no longer has costs its own family that one
+version and nothing else: a rename that is certain (one unregistered benchmark of
+the same harness and the same normalized name) is followed, anything else is left
+out, and both are reported (audit.registry) so that the registry gets updated.
+
 `analyze` is pure computation and returns the whole analysis document;
 `store`/`write_json`/`append_history` persist it (the tables, data/harness_tax.json,
 and the append-only history), and `run` does all of it for the CLI.
@@ -29,7 +35,7 @@ from typing import Optional
 from scipy import stats
 
 from .db import HARNESS_TAX_SCHEMA
-from .families import detect_families, load_families
+from .families import detect_families, load_families, normalize_name
 
 MIN_OVERLAP = 5          # below this a pair is stored but flagged low_overlap
 OUTLIER_PP = 20.0         # a per-model delta beyond this goes to the audit queue
@@ -37,7 +43,7 @@ SCORE_EPS = 1e-9          # measured scores are fractions in [0, 1]
 
 
 class HarnessTaxError(Exception):
-    """A version the registry pairs has no measured scores: the run fails loudly."""
+    """The analysis as a whole could not be made (not: one registered name is missing)."""
 
 
 # --- schema -------------------------------------------------------------------
@@ -104,28 +110,95 @@ def pair_metrics(deltas: list[dict]) -> dict:
     }
 
 
-def _version(conn: sqlite3.Connection, name: str) -> sqlite3.Row:
-    """The one benchmark version row of a registry name; more than one is an ambiguity."""
-    rows = conn.execute(
+def _versions_by_name(conn: sqlite3.Connection) -> dict[str, list[sqlite3.Row]]:
+    """Every benchmark version row of the database, by benchmark name."""
+    by_name: dict[str, list[sqlite3.Row]] = {}
+    for row in conn.execute(
         "SELECT v.id, v.version, v.harness, v.source_url, b.name, b.capability, b.label"
         " FROM benchmark_versions v JOIN benchmarks b ON b.id = v.benchmark_id"
-        " WHERE b.name = ? ORDER BY v.version",
-        (name,),
-    ).fetchall()
-    if not rows:
-        raise HarnessTaxError(f"benchmark {name!r} is not in the database")
-    if len(rows) > 1:
-        keys = ", ".join(f"{r['name']}/{r['version']}@{r['harness']}" for r in rows)
-        raise HarnessTaxError(f"benchmark {name!r} has several versions ({keys}); the registry lists bare names")
-    return rows[0]
+        " ORDER BY b.name, v.version"
+    ):
+        by_name.setdefault(row["name"], []).append(row)
+    return by_name
 
 
-def _pairs_of_family(conn: sqlite3.Connection, family: dict, min_overlap: int) -> tuple[list[dict], list[str]]:
-    """Every version pair of one family, with its per-model deltas and metrics."""
+def _resolve(by_name: dict[str, list[sqlite3.Row]], spec: dict, registered: set[str]) -> tuple[Optional[str], Optional[dict]]:
+    """The database's benchmark name of one registered version, and what was wrong with it.
+
+    Returns (name, None) for a name the data has; (new name, problem 'renamed') when the
+    name is gone but exactly one benchmark no family registers has its harness and its
+    normalized name; (None, problem 'missing') otherwise. A rename is followed only when
+    the registry states the harness, since that is half of what identifies the benchmark.
+    """
+    name = spec["name"]
+    if name in by_name:
+        return name, None
+    base = normalize_name(name)
+    renamed = [
+        other for other, rows in by_name.items()
+        if other not in registered and spec.get("harness")
+        and normalize_name(other) == base and all(r["harness"] == spec["harness"] for r in rows)
+    ]
+    if len(renamed) == 1:
+        return renamed[0], {
+            "problem": "renamed", "name": name, "found": renamed[0],
+            "detail": f"{name!r} is not in the data; {renamed[0]!r} ({spec['harness']}) is taken to be its new name",
+        }
+    detail = f"{name!r} is not in the data"
+    if renamed:
+        detail += f" and could be any of {', '.join(sorted(renamed))}"
+    return None, {"problem": "missing", "name": name, "found": None, "detail": detail}
+
+
+def resolve_registry(conn: sqlite3.Connection, families: list[dict]) -> tuple[dict[tuple[str, str], sqlite3.Row], list[dict]]:
+    """The version row of every registered version that can be paired, and the registry's problems.
+
+    Returns ({(family_id, registered name): row}, problems). A version is left out, with a
+    problem, when its benchmark is not in the data ('missing'), holds several versions
+    ('ambiguous': the registry lists bare names) or has no measured scores ('unmeasured').
+    A problem is {family_id, problem, name, found, detail}; 'renamed' is the one kind that
+    loses nothing.
+    """
+    by_name = _versions_by_name(conn)
+    registered = {v["name"] for f in families for v in f["versions"]}
+    measured = {r[0] for r in conn.execute("SELECT DISTINCT version_id FROM scores WHERE source = 'measured'")}
+    resolved: dict[tuple[str, str], sqlite3.Row] = {}
+    problems: list[dict] = []
+    taken: set[str] = set()         # a benchmark stands for one registered name only
+    for family in families:
+        for spec in family["versions"]:
+            name, problem = _resolve(by_name, spec, registered | taken)
+            if name is not None:
+                rows = by_name[name]
+                if len(rows) > 1:
+                    keys = ", ".join(f"{r['name']}/{r['version']}@{r['harness']}" for r in rows)
+                    problem = {"problem": "ambiguous", "name": spec["name"], "found": None,
+                               "detail": f"{name!r} has several versions ({keys}); the registry lists bare names"}
+                elif rows[0]["id"] not in measured:
+                    problem = {"problem": "unmeasured", "name": spec["name"], "found": None,
+                               "detail": f"{name!r} has no measured scores"}
+                else:
+                    resolved[(family["family_id"], spec["name"])] = rows[0]
+                    taken.add(name)
+            if problem is not None:
+                problems.append({"family_id": family["family_id"], **problem})
+    return resolved, problems
+
+
+def unresolved(analysis: dict) -> list[dict]:
+    """The registry problems that cost a family a version (every kind but a followed rename)."""
+    return [p for p in analysis["audit"]["registry"] if p["problem"] != "renamed"]
+
+
+def _pairs_of_family(conn: sqlite3.Connection, family: dict, min_overlap: int,
+                     resolved: dict[tuple[str, str], sqlite3.Row]) -> tuple[list[dict], list[str]]:
+    """Every pair of one family's resolved versions, with its per-model deltas and metrics."""
     warnings: list[str] = []
     versions = []
     for spec in family["versions"]:
-        row = _version(conn, spec["name"])
+        row = resolved.get((family["family_id"], spec["name"]))
+        if row is None:
+            continue
         if spec.get("harness") and spec["harness"] != row["harness"]:
             warnings.append(
                 f"{family['family_id']}: {spec['name']} is registered with harness"
@@ -139,11 +212,6 @@ def _pairs_of_family(conn: sqlite3.Connection, family: dict, min_overlap: int) -
             spec_b, vb = versions[j]
             a = _measured(conn, va["id"])
             b = _measured(conn, vb["id"])
-            if not a or not b:
-                raise HarnessTaxError(
-                    f"{family['family_id']}: {va['name']} and {vb['name']} are paired,"
-                    f" but {(va['name'] if not a else vb['name'])} has no measured scores"
-                )
             common = sorted(a.keys() & b.keys())
             deltas = []
             for model_id in common:
@@ -249,15 +317,19 @@ def analyze(conn: sqlite3.Connection, families: Optional[list[dict]] = None,
             min_overlap: int = MIN_OVERLAP) -> dict:
     """The full analysis document of the database's current measured scores.
 
-    Raises HarnessTaxError (fail loudly) if a paired version has no measured scores.
+    A registered version the data cannot give (resolve_registry) is left out of its family
+    and listed in audit.registry; the other versions and families are measured as usual.
     """
     ensure_schema(conn)
     families = families if families is not None else load_families()
-    candidates = detect_families(conn, families)
-    warnings: list[str] = []
+    resolved, registry = resolve_registry(conn, families)
+    # a benchmark that stands in for a renamed one is covered too: no candidate family of its own
+    candidates = detect_families(conn, families, covered={row["name"] for row in resolved.values()})
+    resolved.update(resolve_registry(conn, candidates)[0])
+    warnings: list[str] = [f"{p['family_id']}: {p['detail']}" for p in registry]
     pairs: list[dict] = []
     for family in families + candidates:
-        family_pairs, family_warnings = _pairs_of_family(conn, family, min_overlap)
+        family_pairs, family_warnings = _pairs_of_family(conn, family, min_overlap, resolved)
         pairs.extend(family_pairs)
         warnings.extend(family_warnings)
     outliers = [
@@ -284,7 +356,10 @@ def analyze(conn: sqlite3.Connection, families: Optional[list[dict]] = None,
         "families": families + candidates,
         "pairs": pairs,
         "aggregates": aggregates(pairs),
-        "audit": {"outliers": outliers, "warnings": warnings, "same_item_sets": ["verified", "needs_audit", "weak_alignment"]},
+        "audit": {
+            "outliers": outliers, "warnings": warnings, "registry": registry,
+            "same_item_sets": ["verified", "needs_audit", "weak_alignment"],
+        },
     }
 
 

@@ -206,12 +206,68 @@ def test_headline_ratio_and_weak_alignment(tmp_path):
     assert agg["by_capability"]["knowledge"]["n_pairs"] == 1
 
 
-def test_empty_measured_fails_loudly(tmp_path):
+def test_unmeasured_version_is_left_out(tmp_path):
     fams = [family("fam", "knowledge", "knowledge_tool_free",
                    [("s1", "published", {"m1": 0.5}), ("s2", "vals-ai", {})])]
     conn = make_db(tmp_path, fams)
-    with pytest.raises(harness_tax.HarnessTaxError):
-        harness_tax.analyze(conn, families=fams)
+    analysis = harness_tax.analyze(conn, families=fams)
+    assert analysis["pairs"] == []
+    assert [(p["family_id"], p["problem"], p["name"]) for p in analysis["audit"]["registry"]] == [("fam", "unmeasured", "s2")]
+
+
+def _six(offset=0.0):
+    return {f"m{i}": 0.5 + offset + 0.01 * i for i in range(6)}
+
+
+def test_missing_name_costs_only_its_family_one_version(tmp_path):
+    """BenchLM drops or renames keys: the other versions and families are still measured."""
+    in_db = [family("tb", "agentic-terminal", "agentic",
+                    [("tb-vals", "vals-ai", _six()), ("tb-aa", "artificial-analysis", _six(0.1))]),
+             family("kp", "knowledge", "knowledge_tool_free",
+                    [("kp", "published", _six()), ("vals-kp", "vals-ai", _six(0.02))])]
+    conn = make_db(tmp_path, in_db)
+    fams = [family("tb", "agentic-terminal", "agentic",
+                   [("tb-gone", "published", {}), ("tb-vals", "vals-ai", {}), ("tb-aa", "artificial-analysis", {})]),
+            in_db[1]]
+    analysis = harness_tax.analyze(conn, families=fams)
+    assert [(p["family_id"], p["a"]["name"], p["b"]["name"]) for p in analysis["pairs"]] == [
+        ("tb", "tb-vals", "tb-aa"), ("kp", "kp", "vals-kp")]
+    assert [(p["family_id"], p["problem"], p["name"]) for p in analysis["audit"]["registry"]] == [("tb", "missing", "tb-gone")]
+    assert [p["name"] for p in harness_tax.unresolved(analysis)] == ["tb-gone"]
+    assert analysis["aggregates"]["headline"]["ratio"] is not None
+    harness_tax.store(conn, analysis)                    # what could be measured is stored
+    assert conn.execute("SELECT COUNT(*) FROM harness_tax_pairs").fetchone()[0] == 2
+
+
+def test_rename_is_followed_when_certain(tmp_path):
+    in_db = [family("swe", "coding", "agentic",
+                    [("swe-bench", "published", _six()), ("vals-swe-bench", "vals-ai", _six(0.1))])]
+    conn = make_db(tmp_path, in_db)
+    fams = [family("swe", "coding", "agentic",
+                   [("swe-bench", "published", {}), ("valsswebench", "vals-ai", {})])]
+    analysis = harness_tax.analyze(conn, families=fams)
+    assert [(p["a"]["name"], p["b"]["name"], p["metrics"]["n"]) for p in analysis["pairs"]] == [("swe-bench", "vals-swe-bench", 6)]
+    assert [(p["problem"], p["name"], p["found"]) for p in analysis["audit"]["registry"]] == [("renamed", "valsswebench", "vals-swe-bench")]
+    assert harness_tax.unresolved(analysis) == []
+    assert [f["family_id"] for f in analysis["families"]] == ["swe"]     # the stand-in starts no candidate family
+
+
+def test_rename_is_not_guessed(tmp_path):
+    """Another harness, a benchmark another family registers, or two candidates: left out."""
+    in_db = [family("x", "coding", "agentic",
+                    [("x-bench", "published", _six()), ("aa-x-bench", "artificial-analysis", _six(0.1)),
+                     ("vals-y-bench", "vals-ai", _six()), ("val-y-bench", "vals-ai", _six()),
+                     ("y-bench", "published", _six())])]
+    conn = make_db(tmp_path, in_db)
+    fams = [family("x", "coding", "agentic",
+                   # xbench: its only namesakes are of another harness or registered themselves
+                   [("x-bench", "published", {}), ("aa-x-bench", "artificial-analysis", {}), ("valsxbench", "vals-ai", {})]),
+            family("y", "coding", "agentic",
+                   # valsybench: two unregistered vals-ai benchmarks normalize to it
+                   [("y-bench", "published", {}), ("valsybench", "vals-ai", {})])]
+    analysis = harness_tax.analyze(conn, families=fams)
+    assert [(p["problem"], p["name"]) for p in analysis["audit"]["registry"]] == [("missing", "valsxbench"), ("missing", "valsybench")]
+    assert [(p["a"]["name"], p["b"]["name"]) for p in analysis["pairs"] if p["family_id"] in ("x", "y")] == [("x-bench", "aa-x-bench")]
 
 
 def test_scale_sanity_skips_the_pair(tmp_path):
@@ -268,7 +324,7 @@ REFERENCE = [
     ("terminal-bench-4-0", "terminal-bench", "aa-terminal-bench4", 11, 3.9, 0.818),
     ("gpqa-diamond", "gpqa-diamond", "vals-gpqa-diamond", 23, 1.4, 0.684),
     ("mmmu-pro", "mmmu-pro", "aa-mmmu-pro", 32, 2.1, 0.671),
-    ("livecodebench", "livecodebench-v6", "valslivecodebench", 4, 3.3, -0.167),
+    ("livecodebench", "livecodebench-v6", "vals-livecodebench", 4, 3.3, -0.167),
 ]
 
 

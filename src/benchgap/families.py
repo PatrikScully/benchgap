@@ -83,14 +83,16 @@ def normalize_name(name: str) -> str:
     return "".join(tokens)
 
 
-def detect_families(conn: sqlite3.Connection, families: list[dict]) -> list[dict]:
+def detect_families(conn: sqlite3.Connection, families: list[dict],
+                    covered: Optional[set[str]] = None) -> list[dict]:
     """Candidate families the seed does not cover: benchmark names grouped by normalized base name.
 
     Only a group of at least two benchmarks whose names none of the seed's families
     list enters, as status 'candidate' with same_item_set 'weak_alignment': auto-detection
     cannot know whether the items are shared, so nothing it finds is trusted before review.
+    covered: more benchmark names that count as the seed's (the new names of renamed ones).
     """
-    covered = {v["name"] for f in families for v in f["versions"]}
+    covered = {v["name"] for f in families for v in f["versions"]} | (covered or set())
     rows = conn.execute(
         "SELECT b.name, b.capability FROM benchmarks b ORDER BY b.name"
     ).fetchall()

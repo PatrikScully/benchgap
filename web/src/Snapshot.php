@@ -252,14 +252,16 @@ final class Snapshot
                 'to' => (int) $m['to_version_id'],
                 'method' => $m['method'],
                 'equation' => Curves::equation($m['method'], $params),
-                'curve' => Curves::sample($m['method'], $params, [...$xRange ?? [], ...$reach ?? []]),
+                // the curve and the points as JSON text (plotted() reads them): as arrays those of every
+                // mapping take 80 MB, and a request needs one mapping's
+                'curve' => json_encode(Curves::sample($m['method'], $params, [...$xRange ?? [], ...$reach ?? []]), JSON_THROW_ON_ERROR),
                 'n' => (int) $m['n_points'],
                 'r2' => self::num($m['metrics']['R2'] ?? null),
                 'rmse' => self::num($m['metrics']['RMSE'] ?? null),
                 'loo' => self::num($m['metrics']['LOO_RMSE'] ?? null),
                 'range' => $xRange,
                 'reach' => $reach,
-                'points' => $points[$m['id']] ?? [],
+                'points' => json_encode($points[$m['id']] ?? [], JSON_THROW_ON_ERROR),
                 'n_used' => $used[$m['id']] ?? 0,
             ];
         }
@@ -503,6 +505,15 @@ final class Snapshot
             'deltas' => $deltas,          // by pair id (the site's data document only)
             'aggregates' => $aggregates ? json_decode($aggregates, true) : [],
         ];
+    }
+
+    /** A mapping of the snapshot with its curve and points as arrays. */
+    public static function plotted(array $mapping): array
+    {
+        foreach (['curve', 'points'] as $k) {
+            $mapping[$k] = json_decode($mapping[$k], true, flags: JSON_THROW_ON_ERROR);
+        }
+        return $mapping;
     }
 
     /**

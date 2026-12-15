@@ -30,8 +30,9 @@ final class Api
     private array $mapping;
     private array $benchByKey;
     private array $modelBySlug;
-    private array $scores;          // every score as an API object
-    private array $scoresBy = ['benchmark' => [], 'model' => [], 'mapping' => []];  // ... grouped by key
+    // the snapshot's scores by benchmark, model and univariate mapping id; made into API objects only
+    // as they are sent (score()): all of them at once take more memory than the server gives a request
+    private array $scoresBy = ['benchmark' => [], 'model' => [], 'mapping' => []];
     private array $about;           // fields every JSON document carries
 
     public function __construct(private readonly array $data)
@@ -41,12 +42,11 @@ final class Api
         $this->mapping = array_column($data['mappings'], null, 'id');
         $this->benchByKey = array_column($data['benchmarks'], null, 'key');
         $this->modelBySlug = array_column($data['models'], null, 'slug');
-        $this->scores = array_map($this->score(...), $data['scores']);
-        foreach ($this->scores as $s) {
-            $this->scoresBy['benchmark'][$s['benchmark']][] = $s;
-            $this->scoresBy['model'][$s['model']][] = $s;
-            if (isset($s['estimate']['mapping_id'])) {
-                $this->scoresBy['mapping'][$s['estimate']['mapping_id']][] = $s;
+        foreach ($data['scores'] as $s) {
+            $this->scoresBy['benchmark'][$s['b']][] = $s;
+            $this->scoresBy['model'][$s['m']][] = $s;
+            if ($s['s'] === 'e' && $s['via']['kind'] === 'uni') {
+                $this->scoresBy['mapping'][$s['via']['mapping']][] = $s;
             }
         }
         $meta = $data['meta'];
@@ -107,7 +107,7 @@ final class Api
             return null;
         }
         // highest first (Snapshot)
-        return $this->about + ['benchmark' => $this->benchmarkObject($b), 'scores' => $this->scoresBy['benchmark'][$key] ?? []];
+        return $this->about + ['benchmark' => $this->benchmarkObject($b), 'scores' => $this->scoresOf('benchmark', $b['id'])];
     }
 
     public function models(): array
@@ -123,13 +123,27 @@ final class Api
         }
         return $this->about + [
             'model' => $this->modelObject($m),
-            'scores' => $this->scoresBy['model'][$slug] ?? [],
+            'scores' => $this->scoresOf('model', $m['id']),
         ];
     }
 
+    /** Every score; a generator, for serve.php json() to write them one by one. */
     public function scores(): array
     {
-        return $this->about + ['scores' => $this->scores];
+        return $this->about + ['scores' => $this->eachScore()];
+    }
+
+    private function eachScore(): \Generator
+    {
+        foreach ($this->data['scores'] as $s) {
+            yield $this->score($s);
+        }
+    }
+
+    /** The scores of one benchmark, model or mapping ($by), by its id. */
+    private function scoresOf(string $by, int $id): array
+    {
+        return array_map($this->score(...), $this->scoresBy[$by][$id] ?? []);
     }
 
     public function mappings(): array
@@ -309,7 +323,7 @@ final class Api
         }
         return $this->about + [
             'mapping' => $this->mappingObject($m, true),
-            'estimates' => $this->scoresBy['mapping'][$id] ?? [],
+            'estimates' => $this->scoresOf('mapping', $id),
         ];
     }
 
@@ -318,7 +332,7 @@ final class Api
     {
         $out = fopen('php://temp', 'r+');
         fputcsv($out, self::CSV_COLUMNS, escape: '');
-        foreach ($this->scores as $s) {
+        foreach ($this->eachScore() as $s) {
             $e = $s['estimate'] ?? [];
             $m = $this->modelBySlug[$s['model']];
             $b = $this->benchByKey[$s['benchmark']];
@@ -420,6 +434,7 @@ final class Api
             'page' => self::SITE_URL . '/calibration/' . self::pairPath($this->bench[$m['from']]['key'], $this->bench[$m['to']]['key']),
         ];
         if ($withPoints) {
+            $m = Snapshot::plotted($m);
             $out['points'] = array_map(
                 fn ($p) => ['model' => $this->model[$p[0]]['slug'], 'x' => $p[1], 'y' => $p[2]],
                 $m['points']

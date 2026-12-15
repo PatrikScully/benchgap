@@ -159,10 +159,44 @@ function respond(Response $response, string $body, string $type): Response
     return (new CacheProvider())->withEtag($response->withHeader('Content-Type', $type), sha1($body));
 }
 
+// a document as JSON; a list given as a generator is written item by item, so it is never all in memory
+function json(array $document): string
+{
+    $encode = fn (mixed $x): string => json_encode($x, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    if (!array_filter($document, fn ($x) => $x instanceof Generator)) {
+        return $encode($document);
+    }
+    $json = '';
+    foreach ($document as $key => $value) {
+        $json .= ($json === '' ? '{' : ',') . $encode((string) $key) . ':';
+        if (!$value instanceof Generator) {
+            $json .= $encode($value);
+            continue;
+        }
+        $json .= '[';
+        foreach ($value as $i => $item) {
+            $json .= ($i === 0 ? '' : ',') . $encode($item);
+        }
+        $json .= ']';
+    }
+    return $json . '}';
+}
+
+// the whole snapshot, its mappings with their curves and points
+function wholeSnapshot(): array
+{
+    $mappings = (function (): Generator {
+        foreach (snapshot()['mappings'] as $m) {
+            yield Snapshot::plotted($m);
+        }
+    })();
+    return array_replace(snapshot(), ['mappings' => $mappings]);
+}
+
 // a document (JSON unless a string of $type)
 function send(Response $response, array|string $document, string $type = 'application/json'): Response
 {
-    $body = is_string($document) ? $document : json_encode($document, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $body = is_string($document) ? $document : json($document);
     return respond($response, $body, "$type; charset=utf-8");
 }
 
@@ -257,7 +291,7 @@ $errors->setErrorHandler(HttpNotFoundException::class, function (Request $reques
 });
 
 // the whole site data in one document; the site's pages load their own slices (Site)
-$app->get('/data/benchgap.json', fn (Request $rq, Response $rs) => send($rs, snapshot()));
+$app->get('/data/benchgap.json', fn (Request $rq, Response $rs) => send($rs, wholeSnapshot()));
 $app->group('/data', function (RouteCollectorProxy $data) {
     $data->get('/site.json', fn (Request $rq, Response $rs) => send($rs, site()->site()));
     $data->get('/home.json', fn (Request $rq, Response $rs) => send($rs, site()->home()));

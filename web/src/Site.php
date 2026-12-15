@@ -200,6 +200,6 @@ final class Site
                 $reverse = ['id' => $r['id'], 'loo' => $r['loo']];
             }
         }
-        return ['mapping' => $m, 'estimates' => $this->byMapping[$id] ?? [], 'reverse' => $reverse];
+        return ['mapping' => Snapshot::plotted($m), 'estimates' => $this->byMapping[$id] ?? [], 'reverse' => $reverse];
     }
 }

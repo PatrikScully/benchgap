@@ -124,7 +124,7 @@ export function diagScatter(points, xLabel, yLabel, ariaLabel) {
 
 // --- animation --------------------------------------------------------------
 export const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
-const EASE = "cubic-bezier(.2, .7, .2, 1)";   // as --ease (style.css)
+export const EASE = "cubic-bezier(.2, .7, .2, 1)";   // as --ease (style.css)
 // animates el between keyframes, clipped (.animating) meanwhile so a changing height hides overflow
 export function ease(el, frames, ms, done) {
   el.classList.add("animating");
@@ -167,6 +167,15 @@ export function swap(el, template) {
     ease(el, [{ opacity: 0, transform: "translateY(6px)", height: from + "px" }, { opacity: 1, transform: "none", height: to + "px" }], 280);
   };
 }
+// fn, run at most once a frame however often it is called
+export const perFrame = (fn) => {
+  let due = false;
+  return () => {
+    if (due) return;
+    due = true;
+    requestAnimationFrame(() => { due = false; fn(); });
+  };
+};
 // tpl in a new element whenever key changes, so it plays its entrance (.fresh) for the new value
 export const fresh = (key, tpl) => repeat([key], (k) => k, () => tpl);
 

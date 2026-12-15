@@ -52,6 +52,7 @@
   --mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --radius: 10px;
   --gutter: 16px;      /* side padding of .wrap */
+  --page-w: 1240px;    /* the widest .wrap */
   --topbar-h: 60px;    /* height of the sticky top bar */
   --ease: cubic-bezier(.2, .7, .2, 1);   /* the site's easing (EASE, js/ui.js) */
   color-scheme: light;
@@ -96,7 +97,7 @@ button, input, select { font: inherit; color: inherit; }
 .skip { position: absolute; left: -999px; top: 8px; background: var(--ink); color: var(--paper); padding: .4rem .8rem; z-index: 50; }
 .skip:focus { left: 8px; }
 
-.wrap { width: 100%; max-width: 1240px; margin: 0 auto; padding-inline: var(--gutter); }
+.wrap { width: 100%; max-width: var(--page-w); margin: 0 auto; padding-inline: var(--gutter); }
 
 /* --- top bar ------------------------------------------------------------ */
 .topbar {
@@ -502,9 +503,32 @@ h1, h2, h3 { font-weight: 400; margin: 0; }
 .matrix-wrap { width: 100%; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); }
 /* the matrix and the calibration grid scroll inside a box at most a screen tall, their header row
    and name column pinned, so both scrollbars and the labels stay in view */
-.matrix-wrap, .pm-wrap {
+.xt-box, .xt-bar {   /* the bar has it for extend.js to read */
   overflow: auto; max-height: calc(100vh - var(--topbar-h) - 3rem); max-height: calc(100dvh - var(--topbar-h) - 3rem);
 }
+/* ...unless extended (extend.js): as wide as the table needs, up to the window, and as tall
+   as the table, the page scrolling it; the bar with its sideways scrollbar stays on the screen */
+.mx-hint + .xt { margin-top: 1rem; }
+.xt-top { display: flex; justify-content: flex-end; margin: 0 0 .6rem; }
+.xt-top[hidden], .xt-foot[hidden] { display: none; }
+.xt-btn { flex: none; }
+@property --win-w { syntax: "*"; inherits: false; }   /* set on .xt: its cells need no new style for it */
+.xt.open {
+  display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; overflow-anchor: none;
+  margin-inline: calc(50% - var(--win-w, 100vw) / 2); padding-inline: var(--gutter);
+  overflow-x: clip;   /* sliding, the box does not widen the page */
+}
+.xt.open > .xt-box {
+  width: max-content; min-width: min(100%, var(--page-w) - 2 * var(--gutter)); max-width: 100%; max-height: none;
+  overflow: auto hidden; scrollbar-width: none;
+}
+.xt.open > .xt-box::-webkit-scrollbar { display: none; }
+.xt-foot {
+  position: sticky; bottom: 0; z-index: 5; width: 100%; display: flex; align-items: center; gap: 1rem;
+  padding: .5rem 0 calc(.5rem + env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid var(--rule);
+}
+.xt-bar { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; }
+.xt-bar > div { height: 1px; }
 .mx thead { position: sticky; top: 0; z-index: 3; }
 /* the spacer rows standing in for the rows not drawn (app.js draws only those in view) */
 .mx tr.mx-pad td, .mx .mx-padc { padding: 0; border: 0; min-width: 0; background: none; }

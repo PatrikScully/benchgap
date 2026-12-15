@@ -2,7 +2,8 @@
 import { html, render, nothing, repeat, guard } from "../vendor/lit-html.js";
 import { D, ix, prefs, store, $, pct, groupBy, remember, visible, capLabel, modelHref, setMeta, show } from "../core.js";
 import { hideTip, hideStaleTip } from "../tip.js";
-import { dot, pageHead, legend, showSeg, phone } from "../ui.js";
+import { dot, pageHead, legend, showSeg, phone, perFrame } from "../ui.js";
+import { extendBox, viewOf } from "../extend.js";
 
 // a matrix cell's kind (src/Site.php CELL_KINDS): measured, or an estimate's confidence
 const CELL_TIERS = [null, "high", "medium", "low"];
@@ -38,18 +39,10 @@ const matrixPage = (counts) => html`<div class="page">
       </div>
       ${legend()}
       <p class="mx-hint"><span>Model names stay put; the scores scroll.</span><b>Swipe →</b></p>
-      <div class="matrix-wrap" id="mx-wrap" style="margin-top:1rem" @scroll=${onScroll} @click=${onSortClick} @keydown=${onSortKey}><table class="mx"><thead></thead><tbody></tbody></table></div></div>`;
+      ${extendBox(html`<div class="matrix-wrap xt-box" id="mx-wrap" @scroll=${onScroll} @click=${onSortClick} @keydown=${onSortKey}><table class="mx"><thead></thead><tbody></tbody></table></div>`, () => paintMatrix(false))}</div>`;
 
 // new rows as the box scrolls, at most once a frame
-let ticking = false;
-const onScroll = {
-  handleEvent() {
-    if (ticking) return;
-    ticking = true;
-    requestAnimationFrame(() => { ticking = false; paintMatrix(false); });
-  },
-  passive: true,
-};
+const onScroll = { handleEvent: perFrame(() => paintMatrix(false)), passive: true };
 // a column header ranks the models by its benchmark; again, back to the default order
 const sortBy = (el) => { const id = Number(el.dataset.sort); sortCol = sortCol === id ? null : id; drawMatrix(); };
 function onSortClick(e) { const el = e.target.closest("[data-sort]"); if (el) sortBy(el); }
@@ -149,11 +142,11 @@ function paintMatrix(force) {
   // first guesses; the first drawing measures them
   const rowH = mx.rowH || (phone.matches ? 41 : 31), colW = mx.colW || (phone.matches ? 44 : 46);
   const head = table.tHead, nameW = mx.nameW || (phone.matches ? 136 : 230);
-  const top = Math.max(0, wrap.scrollTop - head.offsetHeight);
+  const view = viewOf(wrap), top = Math.max(0, view.top - head.offsetHeight);
   const left = Math.max(0, wrap.scrollLeft);
   // the rows and columns in view
-  const r0 = Math.floor(top / rowH), r1 = Math.ceil((top + wrap.clientHeight) / rowH);
-  const v0 = Math.floor(left / colW), v1 = Math.ceil((left + wrap.clientWidth - nameW) / colW);
+  const r0 = Math.min(nR, Math.floor(top / rowH)), r1 = Math.min(nR, Math.ceil((top + view.height) / rowH));
+  const v0 = Math.floor(left / colW), v1 = Math.min(nC, Math.ceil((left + wrap.clientWidth - nameW) / colW));
   const w = mx.win;
   const inside = w && r0 >= w.r0 + (w.r0 > 0 ? MX_EDGE : 0) && r1 <= w.r1 - (w.r1 < nR ? MX_EDGE : 0)
     && v0 >= w.c0 + (w.c0 > 0 ? MX_EDGE / 2 : 0) && v1 <= w.c1 - (w.c1 < nC ? MX_EDGE / 2 : 0);

@@ -2,6 +2,7 @@
 import { html, svg, render, nothing } from "../vendor/lit-html.js";
 import { D, ix, $, pct, load, remember, methodLabel, capLabel, capOf, mappingHref, setMeta, show } from "../core.js";
 import { dot, modelLink, confidenceFlag, pageHead, axis, swap, lossColor, LOSS_RAMP, capFilter, renderNotFound } from "../ui.js";
+import { extendBox } from "../extend.js";
 
 // data: the calibrations between listed benchmarks (data/calibration.json); the cross-domain fits load
 // after the page, dropped if it was left meanwhile (signal)
@@ -32,7 +33,7 @@ export function renderCalibration(data, arg, signal) {
       if (src.capability !== dst.capability) {
         const x = cross?.get(src.id + ":" + dst.id);
         if (x?.passes && x.loo != null) return html`<td class="cell cross" style="background:${lossColor(x.loo * 100, gate)}" data-tiptext="${pair}: cross-domain, ${methodLabel(x.method)}, n=${x.n}, R²=${x.r2.toFixed(2)}, LOO error ${pct(x.loo)} pp (shown to compare, never used for estimates)">${pct(x.loo)}</td>`;
-        return html`<td data-tiptext="${pair}: ${x ? "the cross-domain fit fails the quality gate" : "different capabilities, too few shared models"}"></td>`;
+        return html`<td class="none" data-tiptext="${pair}: ${x ? "the cross-domain fit fails the quality gate" : "different capabilities, too few shared models"}"></td>`;
       }
       const m = byPair.get(src.id + ":" + dst.id);
       if (!m) return html`<td class="none" data-tiptext="${pair}: no usable mapping (too few shared models, or the best fit failed the quality gate)"></td>`;
@@ -88,7 +89,7 @@ export function renderCalibration(data, arg, signal) {
         Estimates come only from calibrations within a capability; pick one below, or All, which also shows the fits across capabilities (see Cross-domain predictability).`)}
       <section class="section">
         ${filter.chips(cap, pick)}
-        <div class="pm-wrap" id="pm-wrap"></div>
+        ${extendBox(html`<div class="xt-box" id="pm-wrap"></div>`)}
         <div class="scale"><span>0 pp</span><span class="ramp" style="background:${LOSS_RAMP}"></span><span>${gate} pp (gate)</span>
           <span style="margin-left:1rem"><span class="sq none"></span>no usable mapping</span>
           <span><span class="sq diag"></span>same benchmark</span>
@@ -99,7 +100,7 @@ export function renderCalibration(data, arg, signal) {
         <p class="lede">How well one capability's benchmarks predict another's: each cell is the median leave-one-out error (pp)
           of the fits between their benchmarks that pass the quality gate, from source capability (row) to target (column).
           Fits across capabilities are made only for this comparison and the All view; no estimate comes from them.</p>
-        <div class="pm-wrap" id="cross-sum"></div>
+        ${extendBox(html`<div class="xt-box" id="cross-sum"></div>`)}
       </section>
       <section class="section">
         <h2 class="h2">Fitted mappings · <span id="maps-cap"></span></h2>

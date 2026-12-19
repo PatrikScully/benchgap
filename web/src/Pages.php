@@ -641,7 +641,9 @@ final class Pages
             . 'Only what the site shows is searched: listed models and benchmarks, and of a score, its source, confidence, error and, for an estimate, why its confidence is not high and the measured scores it came from.</p>'
             . '<ul><li><b>model and benchmark</b>: the one score</li><li><b>model</b>: the model and its score on every benchmark it has one on</li>'
             . '<li><b>benchmark</b>: its leaderboard, the top <code>limit</code> (' . Api::SEARCH_LIMIT . ' unless given, at most ' . Api::SEARCH_MAX . ')</li></ul>'
-            . '<p>A name that fits several answers HTTP 300 with the matches, one that fits none 404 with the closest names, each with the URL to repeat the search with.</p>'
+            . '<p>A name that fits several answers HTTP 300 with the matches, one that fits none 404 with the closest names, each with the URL to repeat the search with. '
+            . 'A name one letter from a single listed one with the same digits (a typo: <code>claud opus</code>) is read as that one, with a <code>note</code> saying so. '
+            . 'A name that fits only models or benchmarks the site does not list answers 404 <code>not_listed</code>, with their JSON.</p>'
             . '<h3 class="h3">Examples</h3><ul>'
             . implode('', array_map(fn ($e) => '<li>' . self::esc(ucfirst($e[0])) . ': <a href="' . self::esc($e[1]) . '">' . self::esc($e[1]) . '</a></li>', $examples))
             . "</ul>$sample</section>";
@@ -671,7 +673,8 @@ final class Pages
         $t = $c['confidence'];
         return "As of {$this->date}: {$c['models']} models, {$c['benchmarks']} benchmark versions, {$c['measured']} measured and "
             . "{$c['estimated']} estimated scores ({$t['high']} high, {$t['medium']} medium and {$t['low']} low confidence). "
-            . 'Measured scores come from public leaderboards (' . implode(', ', $this->index['harnesses']) . ').';
+            . 'Measured scores come from public leaderboards (harnesses: ' . implode(', ', $this->index['harnesses']) . '), '
+            . 'as collected by BenchLM.ai (https://benchlm.ai/data, CC BY-NC 4.0); the estimates are benchgap\'s.';
     }
 
     /** the leaderboard's lede (benchLead, assets/js/pages/board.js), from its scores (highest first) */

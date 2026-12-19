@@ -50,7 +50,7 @@
     "/search": {
       "get": {
         "summary": "Search by name",
-        "description": "A model, a benchmark or both, found by a loose name: case, spaces and punctuation do not count (gpt 5, GPT-5 and gpt5 are the same). An exact slug, key or name wins; then a name equal to the query; then the names that contain it. Only listed models and benchmarks, and of a score only what the site shows. model and benchmark: the one score; model: its scores; benchmark: its leaderboard.",
+        "description": "A model, a benchmark or both, found by a loose name: case, spaces and punctuation do not count (gpt 5, GPT-5 and gpt5 are the same). An exact slug, key or name wins; then a name equal to the query; then the names that contain it; then, for a name one letter from a single listed one with the same digits (a typo), that one, with a note. Only listed models and benchmarks, and of a score only what the site shows. model and benchmark: the one score; model: its scores; benchmark: its leaderboard.",
         "parameters": [
           {
             "name": "model",
@@ -127,7 +127,7 @@
             }
           },
           "404": {
-            "description": "The name fits none, or the model has no score on the benchmark",
+            "description": "The name fits none, or only what the site does not list, or the model has no score on the benchmark",
             "content": {
               "application/json": {
                 "schema": {
@@ -1692,6 +1692,10 @@
           "from"
         ],
         "properties": {
+          "note": {
+            "type": "string",
+            "description": "Present when a name matched none exactly and was read as the one listed name a letter away (a typo)."
+          },
           "model": {
             "$ref": "#/components/schemas/SearchModel"
           },
@@ -1720,14 +1724,14 @@
               "low",
               null
             ],
-            "description": "Estimates only (null on a measured score in the one-score answer; absent in rows)."
+            "description": "An estimate's confidence; null on a measured score."
           },
           "error_pp": {
             "type": [
               "number",
               "null"
             ],
-            "description": "Cross-validated error, percentage points (the ± on the site). Estimates only."
+            "description": "Cross-validated error, percentage points (the ± on the site); null on a measured score."
           },
           "reasons": {
             "type": [
@@ -1775,6 +1779,10 @@
           "scores"
         ],
         "properties": {
+          "note": {
+            "type": "string",
+            "description": "Present when a name matched none exactly and was read as the one listed name a letter away (a typo)."
+          },
           "model": {
             "$ref": "#/components/schemas/SearchModel"
           },
@@ -1789,7 +1797,9 @@
                 "benchmark",
                 "label",
                 "score",
-                "source"
+                "source",
+                "confidence",
+                "error_pp"
               ],
               "properties": {
                 "benchmark": {
@@ -1821,14 +1831,14 @@
                     "low",
                     null
                   ],
-                  "description": "Estimates only (null on a measured score in the one-score answer; absent in rows)."
+                  "description": "An estimate's confidence; null on a measured score."
                 },
                 "error_pp": {
                   "type": [
                     "number",
                     "null"
                   ],
-                  "description": "Cross-validated error, percentage points (the ± on the site). Estimates only."
+                  "description": "Cross-validated error, percentage points (the ± on the site); null on a measured score."
                 }
               }
             }
@@ -1854,6 +1864,10 @@
           "scores"
         ],
         "properties": {
+          "note": {
+            "type": "string",
+            "description": "Present when a name matched none exactly and was read as the one listed name a letter away (a typo)."
+          },
           "benchmark": {
             "$ref": "#/components/schemas/SearchBenchmark"
           },
@@ -1873,7 +1887,9 @@
                 "model",
                 "name",
                 "score",
-                "source"
+                "source",
+                "confidence",
+                "error_pp"
               ],
               "properties": {
                 "rank": {
@@ -1908,14 +1924,14 @@
                     "low",
                     null
                   ],
-                  "description": "Estimates only (null on a measured score in the one-score answer; absent in rows)."
+                  "description": "An estimate's confidence; null on a measured score."
                 },
                 "error_pp": {
                   "type": [
                     "number",
                     "null"
                   ],
-                  "description": "Cross-validated error, percentage points (the ± on the site). Estimates only."
+                  "description": "Cross-validated error, percentage points (the ± on the site); null on a measured score."
                 }
               }
             }
@@ -1933,7 +1949,7 @@
       },
       "SearchMiss": {
         "type": "object",
-        "description": "A name that fits several (300, matches) or none (404, did_you_mean), or a model with no score on the benchmark (404, no_score).",
+        "description": "A name that fits several (300, matches), none (404, did_you_mean), only models or benchmarks the site does not list (404, not_listed), or a model with no score on the benchmark (404, no_score).",
         "required": [
           "error"
         ],
@@ -1943,6 +1959,7 @@
             "enum": [
               "ambiguous",
               "not_found",
+              "not_listed",
               "no_score"
             ]
           },
@@ -1976,6 +1993,19 @@
               "type": "object",
               "additionalProperties": {
                 "type": "string"
+              }
+            }
+          },
+          "not_listed": {
+            "type": "array",
+            "description": "The unlisted models (or benchmarks) the name fits, each with its JSON (url), which holds its scores.",
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           },

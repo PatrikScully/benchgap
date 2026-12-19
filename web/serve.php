@@ -184,16 +184,18 @@ function json(array $document): string
     return $json . '}';
 }
 
-// an unknown API path: what there is instead (the endpoints, the search) and, for a model or a
+// an unknown API path (any under /api/): what there is instead (the endpoints, the search) and, for a model or a
 // benchmark the path names, the closest listed ones (only these need the site data)
 function apiNotFound(Request $request): array
 {
-    $path = rawurldecode(substr($request->getUri()->getPath(), strlen('/api/v1/')));
+    $full = rawurldecode($request->getUri()->getPath());
+    $path = str_starts_with($full, '/api/v1/') ? substr($full, strlen('/api/v1/')) : '';
     $doc = [
         'message' => '404 Not Found',
         'error' => 'not_found',
-        'path' => '/api/v1/' . $path,
-        'hint' => 'Find a model or a benchmark by name with search; the endpoints take exact slugs and keys.',
+        'path' => $full,
+        'hint' => (str_starts_with($full, '/api/v1/') ? '' : 'The API is at /api/v1/. ')
+            . 'Find a model or a benchmark by name with search; the endpoints take exact slugs and keys.',
     ];
     if (preg_match('#^(models|benchmarks)/([^/]+?)(?:\\.json)?(?:/|$)#', $path, $m) && trim($m[2]) !== '') {
         [$kind, $ref] = $m[1] === 'models' ? ['model', api()->modelRef(...)] : ['benchmark', api()->benchRef(...)];
@@ -302,7 +304,7 @@ $app->add(function (Request $request, Handler $handler): Response {
 $errors->getDefaultErrorHandler()->forceContentType('application/json');
 // a missing page is the site's 404 page (noindex); the API and the data answer JSON
 $errors->setErrorHandler(HttpNotFoundException::class, function (Request $request, Throwable $error) use ($app, $errors): Response {
-    if (str_starts_with($request->getUri()->getPath(), '/api/v1/')) {
+    if (str_starts_with($request->getUri()->getPath(), '/api/')) {
         return send($app->getResponseFactory()->createResponse(404), apiNotFound($request));
     }
     if (preg_match('#^/data(/|$)#', $request->getUri()->getPath())) {

@@ -240,7 +240,9 @@ export function renderApi(data, arg, signal) {
           <li><b>benchmark</b>: its leaderboard, the top <code>limit</code> (${data.search_limit} unless given, at most ${data.search_max})</li>
         </ul>
         <p>A name that fits several answers HTTP 300 with the matches, one that fits none 404 with the closest names, each with the URL to
-        repeat the search with. Examples: ${data.search.map(([what, url], i) => html`${i ? ", " : ""}<a href="${url}" target="_blank" rel="noopener">${what}</a>`)}.</p>
+        repeat the search with. A name one letter from a single listed one with the same digits (a typo: <code>claud opus</code>) is read as
+        that one, with a <code>note</code> saying so; one that fits only models or benchmarks the site does not list answers 404
+        <code>not_listed</code>, with their JSON. Examples: ${data.search.map(([what, url], i) => html`${i ? ", " : ""}<a href="${url}" target="_blank" rel="noopener">${what}</a>`)}.</p>
       </section>
 
       <section class="section">

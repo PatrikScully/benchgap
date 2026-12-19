@@ -390,17 +390,27 @@ final class Api
             return [400, $this->searchHelp('bad_limit', 'limit is a whole number from 1 to ' . self::SEARCH_MAX . '.')];
         }
         $found = ['model' => null, 'benchmark' => null];
+        $notes = [];
         foreach (['model' => $model, 'benchmark' => $bench] as $kind => $q) {
             if ($q === '') {
                 continue;
             }
             [$how, $hits] = $this->match($kind, $q);
-            if ($how !== 'one') {
+            if ($how === 'close') {
+                $notes[] = "No listed $kind is named \"$q\"; read as the closest name, "
+                    . ($kind === 'model' ? $hits[0]['name'] : $hits[0]['label']) . '.';
+            } elseif ($how !== 'one') {
                 return $this->searchMiss($kind, $q, $how, $hits, $query);
             }
             $found[$kind] = $hits[0];
         }
-        [$m, $b] = [$found['model'], $found['benchmark']];
+        [$status, $doc] = $this->searchFound($found['model'], $found['benchmark'], $limit);
+        return [$status, $notes ? ['note' => implode(' ', $notes)] + $doc : $doc];
+    }
+
+    /** a search's answer for the model, the benchmark or both it found */
+    private function searchFound(?array $m, ?array $b, int $limit): array
+    {
         $about = ['data_retrieved_at' => $this->about['data_retrieved_at'], 'data_notice' => self::DATA_NOTICE];
         $hint = fn (string $p) => "Add &$p= (a row's $p) for one score, with an estimate's reasons and the measured scores it came from.";
         if ($m !== null && $b !== null) {
@@ -435,14 +445,48 @@ final class Api
     }
 
     /**
-     * The listed models or benchmarks ($kind) a query names, as [how, the snapshot rows]: 'one' and
-     * that one, 'many' and those (a part of them), 'none' and the closest names. A slug, key or
-     * benchmark name given exactly wins; then a name equal to the query once both are reduced to
-     * lowercase letters and digits (gpt5 is GPT-5), then the names that contain it.
+     * The models or benchmarks ($kind) a query names, as [how, the snapshot rows]: of the listed ones,
+     * 'one' and that one or 'many' and those; else 'unlisted' and the unlisted ones it names; else
+     * 'close' and the one listed name a letter away (a typo: claud opus is Claude Opus, but never
+     * another version: its digits must agree); else 'none' and the closest names.
      */
     public function match(string $kind, string $query): array
     {
         $candidates = $this->searchCandidates($kind);
+        if ($hits = $this->matchIn($kind, $candidates, $query)) {
+            return [count($hits) === 1 ? 'one' : 'many', $hits];
+        }
+        if ($hits = $this->matchIn($kind, $this->searchCandidates($kind, false), $query)) {
+            return ['unlisted', $hits];
+        }
+        // the closest by edit distance, of the query to any of a candidate's names
+        $q = self::searchKey($query);
+        $distance = $nearest = [];
+        foreach ($candidates as $i => $c) {
+            foreach ($c['keys'] as $k) {
+                $d = levenshtein($q, $k);
+                if ($d < ($distance[$i] ?? PHP_INT_MAX)) {
+                    [$distance[$i], $nearest[$i]] = [$d, $k];
+                }
+            }
+        }
+        asort($distance);
+        $order = array_keys($distance);
+        $digits = fn (string $k) => preg_replace('/\D+/', '', $k);
+        if ($order && $distance[$order[0]] === 1 && ($distance[$order[1] ?? -1] ?? PHP_INT_MAX) > 1
+            && $digits($nearest[$order[0]]) === $digits($q)) {
+            return ['close', [$candidates[$order[0]]['row']]];
+        }
+        return ['none', array_map(fn ($i) => $candidates[$i]['row'], array_slice($order, 0, self::SEARCH_SUGGESTED))];
+    }
+
+    /**
+     * The candidates a query names: a slug, key or benchmark name given exactly wins; then a name equal
+     * to the query once both are reduced to lowercase letters and digits (gpt5 is GPT-5), then the
+     * names that contain it. Of several versions of one benchmark, the current one.
+     */
+    private function matchIn(string $kind, array $candidates, string $query): array
+    {
         $raw = strtolower(trim($query));
         $q = self::searchKey($query);
         $tiers = [
@@ -453,22 +497,16 @@ final class Api
         foreach ($tiers as $fits) {
             $hits = array_column(array_filter($candidates, $fits), 'row');
             if ($kind === 'benchmark') {
-                // of several versions of one benchmark, the current one (a query without a version means it)
+                // (a query without a version means the current one)
                 $keys = array_flip(array_column($hits, 'key'));
                 $hits = array_values(array_filter($hits, fn ($b) => str_ends_with($b['key'], '/current')
                     || !isset($keys[self::benchName($b) . '/current'])));
             }
             if ($hits) {
-                return [count($hits) === 1 ? 'one' : 'many', $hits];
+                return $hits;
             }
         }
-        // none: the closest by edit distance, of the query to any of a candidate's names
-        $distance = [];
-        foreach ($candidates as $i => $c) {
-            $distance[$i] = min(array_map(fn ($k) => levenshtein($q, $k), $c['keys']));
-        }
-        asort($distance);
-        return ['none', array_map(fn ($i) => $candidates[$i]['row'], array_slice(array_keys($distance), 0, self::SEARCH_SUGGESTED))];
+        return [];
     }
 
     /** A search's 300 or 404: the query, and the matches or the closest names, each with its search URL. */
@@ -479,6 +517,14 @@ final class Api
             : ['name' => $this->searchName($row), 'label' => $row['label']])
             + ['search' => $this->searchUrl([$kind => $kind === 'model' ? $row['slug'] : $this->searchName($row)] + $query)];
         $doc = ['param' => $kind, 'query' => $q];
+        if ($how === 'unlisted') {
+            $ref = $kind === 'model' ? $this->modelRef(...) : $this->benchRef(...);
+            return [404, ['error' => 'not_listed'] + $doc + [
+                'not_listed' => array_map($ref, array_slice($hits, 0, self::SEARCH_SHOWN)),
+                'hint' => "That names a {$kind} in the data that the site does not list, so the search does not show it."
+                    . ' Its scores, measured and estimated, are in its JSON (url).',
+            ]];
+        }
         if ($how === 'many') {
             return [300, ['error' => 'ambiguous'] + $doc + [
                 'n_matches' => count($hits),
@@ -570,15 +616,12 @@ final class Api
         return explode('/', $b['key'], 2)[0];
     }
 
-    /** a score as a search shows it: as on the site, an estimate with its confidence and error; $full: its hover card's reasons and inputs too */
+    /** a score as a search shows it: as on the site, an estimate with its confidence and error (null for a measured one); $full: its hover card's reasons and inputs too */
     private function searchScore(array $s, bool $full = false): array
     {
         $score = $this->score($s);
         $e = $score['estimate'];
-        $out = ['score' => $score['score'], 'source' => $score['source']];
-        if ($e !== null || $full) {
-            $out += ['confidence' => $e['confidence'] ?? null, 'error_pp' => $e['error_pp'] ?? null];
-        }
+        $out = ['score' => $score['score'], 'source' => $score['source'], 'confidence' => $e['confidence'] ?? null, 'error_pp' => $e['error_pp'] ?? null];
         if ($full) {
             $out += [
                 'reasons' => $e['reasons'] ?? null,
@@ -612,17 +655,17 @@ final class Api
     }
 
     /**
-     * The listed models or benchmarks, each as its row, the names a search may give exactly (raw:
+     * The listed (or the unlisted) models or benchmarks, each as its row, the names a search may give exactly (raw:
      * lowercased) and its names reduced to search keys (keys).
      */
-    private function searchCandidates(string $kind): array
+    private function searchCandidates(string $kind, bool $listed = true): array
     {
-        return $this->candidates[$kind] ??= array_values(array_map(
+        return $this->candidates["$kind:" . (int) $listed] ??= array_values(array_map(
             fn ($row) => $kind === 'model'
                 ? ['row' => $row, 'raw' => [strtolower($row['slug'])], 'keys' => self::searchKeys([$row['slug'], $row['name']])]
                 : ['row' => $row, 'raw' => array_map('strtolower', [$row['key'], self::benchName($row)]),
                     'keys' => self::searchKeys([self::benchName($row), $row['key'], $row['label']])],
-            array_filter($kind === 'model' ? $this->data['models'] : $this->data['benchmarks'], fn ($row) => $row['listed'])
+            array_filter($kind === 'model' ? $this->data['models'] : $this->data['benchmarks'], fn ($row) => (bool) $row['listed'] === $listed)
         ));
     }
 

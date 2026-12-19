@@ -419,12 +419,13 @@ def test_api_is_described_everywhere(server):
     # the search's documents, each of its kind
     model, bench = _listed(server, "models")[0], _listed(server, "benchmarks")[0]
     one = next(s for s in get_json(server, "/api/v1/scores.json")["scores"] if s["model"] == model["slug"])
-    assert set(_search(server, model=one["model"], benchmark=one["benchmark"])[1]) == fields("SearchScore")
-    assert set(_search(server, model=model["slug"])[1]) == fields("SearchModelScores")
-    assert set(_search(server, benchmark=bench["key"])[1]) == fields("SearchLeaderboard")
+    assert set(_search(server, model=one["model"], benchmark=one["benchmark"])[1]) == fields("SearchScore") - {"note"}   # (note: only for a typo read as a name)
+    assert set(_search(server, model=model["slug"])[1]) == fields("SearchModelScores") - {"note"}   # (note: only for a typo read as a name)
+    assert set(_search(server, benchmark=bench["key"])[1]) == fields("SearchLeaderboard") - {"note"}   # (note: only for a typo read as a name)
     assert set(get_json(server, "/api/v1/")["search"]) == fields("SearchUsage")
     assert set(_search(server, model="")[1]) == fields("SearchHelp")
-    for doc in (_search(server, model="zzqqx")[1], _search(server, model=model["name"][:1])[1]):
+    hidden = next(m for m in get_json(server, "/api/v1/models.json")["models"] if not m["listed"])
+    for doc in (_search(server, model="zzqqx")[1], _search(server, model=model["name"][:1])[1], _search(server, model=hidden["slug"])[1]):
         assert set(doc) <= fields("SearchMiss")
 
 
@@ -567,6 +568,7 @@ def test_llms_txt(server):
     assert all(f"]({b['page']}.md)" in llms for b in benchmarks)
     assert "## Compare models" in llms and "/compare/{a}/{b}.md" in llms
     assert "## Paper" in llms and "https://doi.org/10.21203/rs.3.rs-11552635/v1" in llms
+    assert "as collected by BenchLM.ai" in llms   # the source the API's data_notice names
     _, full = get(server, "/llms-full.txt")
     assert all(f"\n## {b['label']}\n" in full for b in benchmarks)
     keys = {b["key"] for b in benchmarks}
@@ -737,6 +739,36 @@ def test_search_shows_only_the_site(server):
         assert f'"{field}"' not in text, field
 
 
+def test_search_typos_and_unlisted(server):
+    """A name a letter from one listed name (same digits) is read as it, with a note; a name of
+    something the site does not list says so, with its JSON; every row has the same fields."""
+    models = _listed(server, "models")
+    keys = [_key(m["name"]) for m in models]
+    # a letter dropped from a name no other listed name is near
+    model = next(m for m, k in zip(models, keys) if len(k) > 4 and not any(o != k and abs(len(o) - len(k)) <= 2 and o[:3] == k[:3] for o in keys))
+    typo = model["name"][:1] + model["name"][2:]
+    status, doc = _search(server, model=typo)
+    assert status == 200 and doc["model"]["slug"] == model["slug"] and model["name"] in doc["note"], typo
+    # never another version: digits that differ are no typo
+    versioned = next((m for m in models if any(c.isdigit() for c in m["name"])), None)
+    if versioned:
+        other = "".join(str((int(c) + 1) % 10) if c.isdigit() else c for c in versioned["name"])
+        status, doc = _search(server, model=other)
+        assert not (status == 200 and "note" in doc), other
+    # exact names carry no note
+    assert "note" not in _search(server, model=model["slug"])[1]
+    # unlisted: 404 not_listed with the JSON, which has its scores
+    hidden = next(b for b in get_json(server, "/api/v1/benchmarks.json")["benchmarks"] if not b["listed"])
+    status, doc = _search(server, benchmark=hidden["key"])
+    assert status == 404 and doc["error"] == "not_listed" and doc["not_listed"][0]["key"] == hidden["key"]
+    assert doc["not_listed"][0]["url"].startswith("https://benchgap.net/api/v1/benchmarks/")
+    # one shape for a score everywhere: confidence and error_pp, null on a measured one
+    _, mine = _search(server, model=models[0]["slug"])
+    _, board = _search(server, benchmark=_listed(server, "benchmarks")[0]["key"])
+    for row in mine["scores"] + board["scores"]:
+        assert {"confidence", "error_pp"} <= set(row) and (row["confidence"] is None) == (row["source"] == "measured")
+
+
 def test_api_404_hints(server):
     """An unknown API path answers JSON naming the search and the docs; a wrong model or
     benchmark in it, the closest listed ones."""
@@ -758,6 +790,10 @@ def test_api_404_hints(server):
         assert doc["docs"] == "https://benchgap.net/api.md" and doc["endpoints"]["models"] == "https://benchgap.net/api/v1/models.json"
         if field:
             assert doc["did_you_mean"][0][field] == want, path
+    # any path under /api/ answers the JSON 404, pointing at v1
+    with pytest.raises(urllib.error.HTTPError) as err:
+        get(server, "/api/v2/models.json")
+    assert err.value.code == 404 and json.loads(err.value.read())["hint"].startswith("The API is at /api/v1/.")
     # the data documents keep their plain 404
     with pytest.raises(urllib.error.HTTPError) as err:
         get(server, "/data/model/no-such-model.json")

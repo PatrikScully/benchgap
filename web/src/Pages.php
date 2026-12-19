@@ -100,7 +100,7 @@ final class Pages
         $lines = [
             '# benchgap', '', '> ' . self::ABOUT, '', $this->facts(), '',
             '## Query the API', '',
-            "Look up a score by name, with no slug or key: $site/api/v1/search?model={model}&benchmark={benchmark}. "
+            "Look up a score by name, with no slug or key: " . Api::SEARCH . '. '
                 . 'Names are matched loosely (gpt 5, GPT-5 and gpt5 are the same); a model alone gives its scores, a benchmark alone its leaderboard. '
                 . "The answers are small JSON documents; a name that fits several, or none, answers with the names to try. Examples ([more]($site/api.md)):",
             '',
@@ -631,7 +631,7 @@ final class Pages
         parse_str((string) parse_url($examples[0][1], PHP_URL_QUERY), $query);
         $sample = json_encode($this->api->search($query)[1], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
         return '<section class="section"><h2 class="h2">Search</h2>'
-            . '<p>Find a model or a benchmark by name, with no slug or key: <code>' . Api::SITE_URL . '/api/v1/search?model={model}&amp;benchmark={benchmark}&amp;limit={limit}</code>. '
+            . '<p>Find a model or a benchmark by name, with no slug or key: <code>' . self::esc(Api::SEARCH . '&limit={limit}') . '</code>. '
             . 'Names are matched loosely: case, spaces and punctuation do not count (<code>gpt 5</code>, <code>GPT-5</code> and <code>gpt5</code> are the same), '
             . 'an exact name wins over longer ones that contain it, and a benchmark without a version is its current one. '
             . 'Only what the site shows is searched: listed models and benchmarks, and of a score, its source, confidence, error and, for an estimate, why its confidence is not high and the measured scores it came from.</p>'
@@ -839,13 +839,16 @@ final class Pages
 
     private function result(string $title, string $description, ?string $canonical, string $body): array
     {
-        return ['title' => $title, 'description' => $description, 'canonical' => $canonical, 'main' => "<div class=\"page\">$body" . self::AGENT_HINT . '</div>'];
+        return ['title' => $title, 'description' => $description, 'canonical' => $canonical, 'main' => "<div class=\"page\">$body" . self::agentHint() . '</div>'];
     }
 
     // for AI agents reading a page as text: app.js replaces <main> with the page it renders, so people
     // see it only when that fails (.booting in style.css)
-    private const AGENT_HINT = '<p class="agent-hint">AI agents: query scores by name at <code>' . Api::SITE_URL
-        . '/api/v1/search?model={model}&amp;benchmark={benchmark}</code> (examples: <a href="/api.md">' . Api::SITE_URL . '/api.md</a>).</p>';
+    private static function agentHint(): string
+    {
+        return '<p class="agent-hint">AI agents: query scores by name at <code>' . self::esc(Api::SEARCH)
+            . '</code> (examples: <a href="/api.md">' . Api::SITE_URL . '/api.md</a>).</p>';
+    }
 
     private function header(string $eyebrow, string $h1, string $html): string
     {

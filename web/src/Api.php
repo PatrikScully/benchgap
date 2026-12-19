@@ -19,6 +19,21 @@ final class Api
     private const REPO_URL = 'https://github.com/hollorol/benchgap';
     private const DATA_NOTICE = 'Measured scores: data from BenchLM.ai (https://benchlm.ai/data), CC BY-NC 4.0'
         . ' (https://creativecommons.org/licenses/by-nc/4.0/); estimates are benchgap\'s additions. The benchgap code is MIT-licensed.';
+    // the endpoints, relative to the base URL, by name
+    public const ENDPOINTS = [
+        'search' => 'search',
+        'benchmarks' => 'benchmarks.json',
+        'benchmark' => 'benchmarks/{name}/{version}.json',
+        'models' => 'models.json',
+        'model' => 'models/{slug}.json',
+        'scores' => 'scores.json',
+        'scores_csv' => 'scores.csv',
+        'mappings' => 'mappings.json',
+        'mapping' => 'mappings/{id}.json',
+        'harness_tax' => 'harness-tax.json',
+        'harness_tax_family' => 'harness-tax/{family_id}.json',
+        'openapi' => 'openapi.json',
+    ];
     private const CSV_COLUMNS = [
         'model', 'model_name', 'provider', 'benchmark', 'benchmark_label', 'capability',
         'score', 'source', 'confidence', 'error_pp', 'extrapolated', 'method', 'inputs',
@@ -69,20 +84,7 @@ final class Api
             'openapi' => self::URL . '/openapi.json',
             'source_code' => self::REPO_URL,
             'data_notice' => self::DATA_NOTICE,
-            'endpoints' => [
-                'search' => 'search?model={model}&benchmark={benchmark}&limit={limit}',
-                'benchmarks' => 'benchmarks.json',
-                'benchmark' => 'benchmarks/{name}/{version}.json',
-                'models' => 'models.json',
-                'model' => 'models/{slug}.json',
-                'scores' => 'scores.json',
-                'scores_csv' => 'scores.csv',
-                'mappings' => 'mappings.json',
-                'mapping' => 'mappings/{id}.json',
-                'harness_tax' => 'harness-tax.json',
-                'harness_tax_family' => 'harness-tax/{family_id}.json',
-                'openapi' => 'openapi.json',
-            ],
+            'endpoints' => self::ENDPOINTS,
             'confidence_levels' => $this->data['meta']['confidence_levels'],
             'quality_gate' => $this->data['meta']['quality_gate'],
             'capabilities' => $this->data['capabilities'],
@@ -358,6 +360,7 @@ final class Api
     // what the site shows: listed models and benchmarks, and of a score what its hover card
     // shows. Its documents are small (a few to a few tens of KB), where the lists are megabytes.
 
+    public const SEARCH = self::URL . '/search?model={model}&benchmark={benchmark}';   // the search's URL template
     public const SEARCH_LIMIT = 50;
     public const SEARCH_MAX = 500;
     private const SEARCH_SHOWN = 20;      // matches listed with an ambiguous query
@@ -367,6 +370,7 @@ final class Api
 
     // the listed models and benchmarks as search candidates, by kind (searchCandidates())
     private array $candidates = [];
+    private ?array $examples = null;
 
     /**
      * A search (its query parameters): the status to answer with and the document.
@@ -398,6 +402,7 @@ final class Api
         }
         [$m, $b] = [$found['model'], $found['benchmark']];
         $about = ['data_retrieved_at' => $this->about['data_retrieved_at'], 'data_notice' => self::DATA_NOTICE];
+        $hint = fn (string $p) => "Add &$p= (a row's $p) for one score, with an estimate's reasons and the measured scores it came from.";
         if ($m !== null && $b !== null) {
             $s = $this->scoreOf($m['id'], $b['id']);
             if ($s === null) {
@@ -417,8 +422,7 @@ final class Api
             $rows = array_map(fn ($s) => ['benchmark' => $this->searchName($this->bench[$s['b']]), 'label' => $this->bench[$s['b']]['label']]
                 + $this->searchScore($s), $listed);
             usort($rows, fn ($x, $y) => strcasecmp($x['label'], $y['label']));
-            return [200, ['model' => $this->modelRef($m), 'n_scores' => count($rows), 'scores' => $rows,
-                'hint' => 'Add &benchmark= (a row\'s benchmark) for one score, with an estimate\'s reasons and the measured scores it came from.'] + $about];
+            return [200, ['model' => $this->modelRef($m), 'n_scores' => count($rows), 'scores' => $rows, 'hint' => $hint('benchmark')] + $about];
         }
         // highest first (Snapshot)
         $listed = array_values(array_filter($this->scoresBy['benchmark'][$b['id']] ?? [], fn ($s) => $this->model[$s['m']]['listed']));
@@ -427,7 +431,7 @@ final class Api
             $rows[] = ['rank' => $i + 1, 'model' => $this->model[$s['m']]['slug'], 'name' => $this->model[$s['m']]['name']] + $this->searchScore($s);
         }
         return [200, ['benchmark' => $this->benchRef($b), 'n_scores' => count($listed), 'limit' => $limit, 'scores' => $rows,
-            'hint' => 'Add &model= (a row\'s model) for one score, with an estimate\'s reasons and the measured scores it came from.'] + $about];
+            'hint' => $hint('model')] + $about];
     }
 
     /**
@@ -447,9 +451,15 @@ final class Api
             fn ($c) => $q !== '' && array_filter($c['keys'], fn ($k) => str_contains($k, $q)),
         ];
         foreach ($tiers as $fits) {
-            $hits = self::currentOnly(array_values(array_filter($candidates, $fits)));
+            $hits = array_column(array_filter($candidates, $fits), 'row');
+            if ($kind === 'benchmark') {
+                // of several versions of one benchmark, the current one (a query without a version means it)
+                $keys = array_flip(array_column($hits, 'key'));
+                $hits = array_values(array_filter($hits, fn ($b) => str_ends_with($b['key'], '/current')
+                    || !isset($keys[self::benchName($b) . '/current'])));
+            }
             if ($hits) {
-                return [count($hits) === 1 ? 'one' : 'many', array_column($hits, 'row')];
+                return [count($hits) === 1 ? 'one' : 'many', $hits];
             }
         }
         // none: the closest by edit distance, of the query to any of a candidate's names
@@ -468,17 +478,20 @@ final class Api
             ? ['slug' => $row['slug'], 'name' => $row['name']]
             : ['name' => $this->searchName($row), 'label' => $row['label']])
             + ['search' => $this->searchUrl([$kind => $kind === 'model' ? $row['slug'] : $this->searchName($row)] + $query)];
-        $doc = ['error' => $how === 'many' ? 'ambiguous' : 'not_found', 'param' => $kind, 'query' => $q];
+        $doc = ['param' => $kind, 'query' => $q];
         if ($how === 'many') {
-            $doc += ['n_matches' => count($hits), 'matches' => array_map($entry, array_slice($hits, 0, self::SEARCH_SHOWN)),
+            return [300, ['error' => 'ambiguous'] + $doc + [
+                'n_matches' => count($hits),
+                'matches' => array_map($entry, array_slice($hits, 0, self::SEARCH_SHOWN)),
                 'hint' => 'Repeat the request with one of the matches (its search URL)'
-                    . (count($hits) > self::SEARCH_SHOWN ? ', or a longer name: these are the first ' . self::SEARCH_SHOWN : '') . '.'];
-        } else {
-            $doc += ['did_you_mean' => array_map($entry, $hits),
-                'hint' => "No listed {$kind} has that name. Repeat the request with one of these, or see "
-                    . self::URL . ($kind === 'model' ? '/models.json' : '/benchmarks.json') . ' (only those with listed: true are on the site).'];
+                    . (count($hits) > self::SEARCH_SHOWN ? ', or a longer name: these are the first ' . self::SEARCH_SHOWN : '') . '.',
+            ]];
         }
-        return [$how === 'many' ? 300 : 404, $doc];
+        return [404, ['error' => 'not_found'] + $doc + [
+            'did_you_mean' => array_map($entry, $hits),
+            'hint' => "No listed {$kind} has that name. Repeat the request with one of these, or see "
+                . self::URL . ($kind === 'model' ? '/models.json' : '/benchmarks.json') . ' (only those with listed: true are on the site).',
+        ]];
     }
 
     /** A 400's document: what went wrong, and how a search is made. */
@@ -487,17 +500,22 @@ final class Api
         return ['error' => $error, 'hint' => $hint, 'usage' => $this->searchUsage()];
     }
 
-    /** How a search is made, with examples (for the 400s and the API's 404s). */
+    /** How a search is made, with examples (for the index, the 400s and the API's 404s). */
     public function searchUsage(): array
     {
+        return self::searchHow() + ['examples' => $this->searchExamples()];
+    }
+
+    /** How a search is made: what of searchUsage() needs no site data. */
+    public static function searchHow(): array
+    {
         return [
-            'search' => self::URL . '/search?model={model}&benchmark={benchmark}&limit={limit}',
+            'search' => self::SEARCH . '&limit={limit}',
             'params' => [
                 'model' => 'a model\'s name or slug, loosely matched (gpt 5, GPT-5 and gpt5 are the same)',
                 'benchmark' => 'a benchmark\'s name or label, loosely matched (swe bench verified, GPQA Diamond)',
                 'limit' => 'how many rows a leaderboard returns: ' . self::SEARCH_LIMIT . ' unless given, at most ' . self::SEARCH_MAX,
             ],
-            'examples' => $this->searchExamples(),
             'docs' => self::SITE_URL . '/api.md',
         ];
     }
@@ -508,12 +526,15 @@ final class Api
      */
     public function searchExamples(): array
     {
+        if ($this->examples !== null) {
+            return $this->examples;
+        }
         $b = $this->benchByKey[$this->home()];
         $top = array_values(array_filter($this->scoresBy['benchmark'][$b['id']] ?? [],
             fn ($s) => $s['s'] === 'm' && $this->model[$s['m']]['listed']))[0] ?? null;
-        $m = $top === null ? array_values(array_filter($this->data['models'], fn ($m) => $m['listed']))[0] : $this->model[$top['m']];
+        $m = $top === null ? $this->searchCandidates('model')[0]['row'] : $this->model[$top['m']];
         $loose = fn (string $label) => strtolower(trim(preg_replace('/[^A-Za-z0-9.]+/', ' ', $label)));   // as a person would type it
-        return [
+        return $this->examples = [
             ["{$m['name']}'s score on {$b['label']}", $this->searchUrl(['model' => $loose($m['name']), 'benchmark' => $loose($b['label'])])],
             ["{$m['name']}'s scores on every benchmark", $this->searchUrl(['model' => $loose($m['name'])])],
             ["the top 10 on {$b['label']}", $this->searchUrl(['benchmark' => $loose($b['label']), 'limit' => 10])],
@@ -521,35 +542,39 @@ final class Api
     }
 
     /** a search's URL; its parameters in a fixed order, only model, benchmark and limit */
-    private function searchUrl(array $params): string
+    private function searchUrl(array $p): string
     {
-        $params = array_filter(array_merge(['model' => null, 'benchmark' => null, 'limit' => null],
-            array_intersect_key($params, array_flip(['model', 'benchmark', 'limit']))), fn ($v) => is_scalar($v) && $v !== '');
+        $params = array_filter(['model' => $p['model'] ?? null, 'benchmark' => $p['benchmark'] ?? null, 'limit' => $p['limit'] ?? null],
+            fn ($v) => is_scalar($v) && $v !== '');
         return self::URL . '/search?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986);
     }
 
     /** the name a search finds a benchmark by exactly: its name, with the version if it is not the current one */
     private function searchName(array $b): string
     {
-        [$name, $version] = explode('/', $b['key'], 2);
-        return $version === 'current' ? $name : $b['key'];
+        return str_ends_with($b['key'], '/current') ? self::benchName($b) : $b['key'];
+    }
+
+    /** a benchmark's name: its key without the version */
+    private static function benchName(array $b): string
+    {
+        return explode('/', $b['key'], 2)[0];
     }
 
     /** a score as a search shows it: as on the site, an estimate with its confidence and error; $full: its hover card's reasons and inputs too */
     private function searchScore(array $s, bool $full = false): array
     {
-        $out = ['score' => $s['v'], 'source' => $s['s'] === 'm' ? 'measured' : 'estimated'];
-        if ($s['s'] === 'e' || $full) {
-            $e = $s['s'] === 'e';
-            $out += ['confidence' => $e ? $s['tier'] : null, 'error_pp' => $e ? self::pp($s['sd']) : null];
+        $score = $this->score($s);
+        $e = $score['estimate'];
+        $out = ['score' => $score['score'], 'source' => $score['source']];
+        if ($e !== null || $full) {
+            $out += ['confidence' => $e['confidence'] ?? null, 'error_pp' => $e['error_pp'] ?? null];
         }
         if ($full) {
             $out += [
-                'reasons' => $s['s'] === 'e' ? $s['why'] : null,
-                'from' => $s['s'] === 'e' ? array_map(fn ($f) => [
-                    'benchmark' => $this->bench[$f['b']]['label'],
-                    'score' => $f['v'],
-                ], $s['via']['from']) : null,
+                'reasons' => $e['reasons'] ?? null,
+                'from' => $e === null ? null
+                    : array_map(fn ($i) => ['benchmark' => $this->benchByKey[$i['benchmark']]['label'], 'score' => $i['score']], $e['inputs']),
             ];
         }
         return $out;
@@ -565,16 +590,16 @@ final class Api
         return null;
     }
 
-    private function modelRef(array $m): array
+    /** a model as a search names it: a part of its API object */
+    public function modelRef(array $m): array
     {
-        return ['slug' => $m['slug'], 'name' => $m['name'], 'provider_name' => $this->data['meta']['providers'][$m['provider']] ?? $m['provider'],
-            'url' => self::URL . "/models/{$m['slug']}.json", 'page' => self::SITE_URL . '/model/' . rawurlencode($m['slug'])];
+        return array_intersect_key($this->modelObject($m), array_flip(['slug', 'name', 'provider_name', 'url', 'page']));
     }
 
-    private function benchRef(array $b): array
+    /** a benchmark as a search names it: a part of its API object */
+    public function benchRef(array $b): array
     {
-        return ['key' => $b['key'], 'label' => $b['label'], 'capability' => $b['capability'],
-            'url' => self::URL . '/benchmarks/' . self::keyPath($b['key']) . '.json', 'page' => self::SITE_URL . '/b/' . self::keyPath($b['key'])];
+        return array_intersect_key($this->benchmarkObject($b), array_flip(['key', 'label', 'capability', 'url', 'page']));
     }
 
     /**
@@ -586,8 +611,8 @@ final class Api
         return $this->candidates[$kind] ??= array_values(array_map(
             fn ($row) => $kind === 'model'
                 ? ['row' => $row, 'raw' => [strtolower($row['slug'])], 'keys' => self::searchKeys([$row['slug'], $row['name']])]
-                : ['row' => $row, 'raw' => array_map('strtolower', [$row['key'], explode('/', $row['key'], 2)[0]]),
-                    'keys' => self::searchKeys([explode('/', $row['key'], 2)[0], $row['key'], $row['label']])],
+                : ['row' => $row, 'raw' => array_map('strtolower', [$row['key'], self::benchName($row)]),
+                    'keys' => self::searchKeys([self::benchName($row), $row['key'], $row['label']])],
             array_filter($kind === 'model' ? $this->data['models'] : $this->data['benchmarks'], fn ($row) => $row['listed'])
         ));
     }
@@ -601,24 +626,6 @@ final class Api
     public static function searchKey(string $name): string
     {
         return preg_replace('/[^a-z0-9]+/', '', strtr(strtolower($name), self::SEARCH_SPELLING));
-    }
-
-    /** of several benchmarks with the same name, the current version only (a query without a version means it) */
-    private static function currentOnly(array $hits): array
-    {
-        $byName = [];
-        foreach ($hits as $c) {
-            if (isset($c['row']['key'])) {
-                $byName[explode('/', $c['row']['key'], 2)[0]][] = $c['row']['key'];
-            }
-        }
-        return array_values(array_filter($hits, function ($c) use ($byName) {
-            if (!isset($c['row']['key'])) {
-                return true;
-            }
-            [$name, $version] = explode('/', $c['row']['key'], 2);
-            return $version === 'current' || !in_array("$name/current", $byName[$name], true);
-        }));
     }
 
     // -- objects -------------------------------------------------------------------

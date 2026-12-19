@@ -237,7 +237,7 @@ export function renderApi(data, arg, signal) {
         <ul>
           <li><b>model and benchmark</b>: the one score</li>
           <li><b>model</b>: the model and its score on every benchmark it has one on</li>
-          <li><b>benchmark</b>: its leaderboard, the top <code>limit</code> (50 unless given, at most 500)</li>
+          <li><b>benchmark</b>: its leaderboard, the top <code>limit</code> (${data.search_limit} unless given, at most ${data.search_max})</li>
         </ul>
         <p>A name that fits several answers HTTP 300 with the matches, one that fits none 404 with the closest names, each with the URL to
         repeat the search with. Examples: ${data.search.map(([what, url], i) => html`${i ? ", " : ""}<a href="${url}" target="_blank" rel="noopener">${what}</a>`)}.</p>

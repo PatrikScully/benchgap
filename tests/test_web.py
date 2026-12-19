@@ -393,7 +393,7 @@ def test_api_is_described_everywhere(server):
     and every object has exactly the fields its openapi schema describes."""
     spec = json.loads((WEB / "api" / "v1" / "openapi.json").read_text())
     paths = {p.lstrip("/") for p in spec["paths"]}
-    assert {e.split("?")[0] for e in get_json(server, "/api/v1/")["endpoints"].values()} | {"index.json"} == paths
+    assert set(get_json(server, "/api/v1/")["endpoints"].values()) | {"index.json"} == paths
     page = re.search(r"const API_ENDPOINTS = \[(.*?)\n\];", (WEB / "assets" / "js" / "pages" / "api.js").read_text(), re.S).group(1)
     assert set(re.findall(r'^  \["([^"]+)"', page, re.M)) == paths
 
@@ -693,7 +693,7 @@ def test_search_single_score(server):
     assert status == 200 and doc["n_scores"] == len(doc["scores"]) == sum(s["model"] == want["model"] for s in scores)
     assert [r["label"] for r in doc["scores"]] == sorted((r["label"] for r in doc["scores"]), key=str.lower)
     status, doc = _search(server, benchmark=want["benchmark"], limit=2)
-    board = [s for s in get_json(server, f"/api/v1/benchmarks/{want['benchmark']}.json")["scores"]]
+    board = get_json(server, f"/api/v1/benchmarks/{want['benchmark']}.json")["scores"]
     assert status == 200 and doc["limit"] == 2 and [r["rank"] for r in doc["scores"]] == [1, 2]
     assert [r["score"] for r in doc["scores"]] == [s["score"] for s in board][:2]
 
@@ -783,4 +783,5 @@ def test_agent_hint_on_pages(server):
     _, md = get(server, "/api.md")
     assert "## Search" in md and all(url in md for _, url in examples) and '"source":' in md
     # the API page's own data: the search's examples
-    assert get_json(server, "/data/api.json")["search"] == examples
+    api = get_json(server, "/data/api.json")
+    assert api["search"] == examples and (api["search_limit"], api["search_max"]) == (50, 500)

@@ -47,10 +47,8 @@ final class Pages
     ];
 
     private array $index;
-    private array $benchmarks;      // by key
-    private array $models;          // by slug
-    private array $listed;          // the listed benchmarks (Snapshot::LISTED) by key: the ones the site shows
-    private array $listedModels;    // the models with a score on a listed benchmark, by slug
+    private array $benchmarks;      // by key: the listed ones (Snapshot::LISTED), all the API holds
+    private array $models;          // by slug: those with a score on a listed benchmark
     private string $home;           // the home page's benchmark key (Snapshot::home)
     private array $capabilities;    // label by id
     private string $date;           // when the measured scores were retrieved
@@ -59,10 +57,8 @@ final class Pages
     {
         $this->index = $api->index();
         $this->benchmarks = array_column($api->benchmarks()['benchmarks'], null, 'key');
-        $this->listed = array_filter($this->benchmarks, fn ($b) => $b['listed']);
         $this->home = $api->home();
         $this->models = array_column($api->models()['models'], null, 'slug');
-        $this->listedModels = array_filter($this->models, fn ($m) => $m['listed']);
         $this->capabilities = array_column($this->index['capabilities'], 'label', 'id');
         $this->date = $this->index['data_retrieved_at'] ?? '';
     }
@@ -123,7 +119,7 @@ final class Pages
             '- ' . $md("$site/compare/{a}/from/{provider}") . ' and ' . $md("$site/compare/{a}/below/{provider}") . ': the same, among one provider\'s models (as in the model list)',
             '', '## Leaderboards', '',
         ];
-        foreach ($this->listed as $b) {
+        foreach ($this->benchmarks as $b) {
             $lines[] = "- [{$b['label']}](" . $md($b['page']) . "): {$b['n_measured']} measured and {$b['n_estimated']} estimated scores";
         }
         array_push(
@@ -145,7 +141,7 @@ final class Pages
         foreach ($this->rules() as $item) {
             $lines[] = '- ' . strip_tags($item);
         }
-        foreach ($this->listed as $key => $b) {
+        foreach ($this->benchmarks as $key => $b) {
             $scores = $this->api->benchmark($key)['scores'];
             array_push($lines, '', "## {$b['label']}", '');
             if ($b['description']) {
@@ -167,8 +163,8 @@ final class Pages
         $pages = [
             ...array_map(fn ($path) => Api::SITE_URL . $path, array_keys(self::PAGES)),
             // the home benchmark's page is the home page's (its canonical URL is /)
-            ...array_column(array_diff_key($this->listed, [$this->home => true]), 'page'),
-            ...array_column($this->listedModels, 'page'),
+            ...array_column(array_diff_key($this->benchmarks, [$this->home => true]), 'page'),
+            ...array_column($this->models, 'page'),
             // only the calibrations that make estimates: the others are noindex (mapping())
             ...array_column(array_filter($this->api->mappings()['mappings'], fn ($m) => $m['n_estimates'] > 0), 'page'),
         ];
@@ -234,7 +230,7 @@ final class Pages
         }
         $rows = array_map(fn ($s) => [
             $this->link($this->benchmarks[$s['benchmark']]), self::pct($s['score']) . '%', self::source($s),
-        ], $this->listedScores($slug));
+        ], $this->api->model($slug)['scores']);
         $plural = $m['n_measured'] === 1 ? '' : 's';
         return $this->result("{$m['name']} benchmark scores",
             "{$m['name']} benchmark scores: measured on {$m['n_measured']} benchmark$plural"
@@ -300,8 +296,8 @@ final class Pages
             return null;
         }
         $mb = $this->models[$b];
-        $sa = array_column($this->listedScores($a), null, 'benchmark');
-        $sb = array_column($this->listedScores($b), null, 'benchmark');
+        $sa = array_column($this->api->model($a)['scores'], null, 'benchmark');
+        $sb = array_column($this->api->model($b)['scores'], null, 'benchmark');
         $shared = array_intersect_key($sa, $sb);
         $wins = [0, 0, 0];   // a ahead, b ahead, even (both measured)
         foreach ($shared as $k => $s) {
@@ -358,7 +354,7 @@ final class Pages
     public function matrix(): array
     {
         $models = array_map(fn ($m) => '<li>' . $this->link($m) . " ({$m['n_measured']} measured, {$m['n_estimated']} estimated)</li>",
-            $this->listedModels);
+            $this->models);
         return $this->result('LLM benchmark score matrix',
             'Every model on every benchmark: measured LLM scores and calibrated estimates for the missing ones, side by side.', '/matrix',
             $this->header('Score matrix', 'Every model × every benchmark',
@@ -410,8 +406,7 @@ final class Pages
 
     public function multivariate(): array
     {
-        // of listed benchmarks from listed ones
-        $fits = array_filter($this->api->multivariate(), fn ($m) => isset($this->listed[$m['target']]) && !array_diff_key(array_flip($m['features']), $this->listed));
+        $fits = $this->api->multivariate();   // of listed benchmarks from listed ones
         $rows = array_map(fn ($m) => [
             $this->link($this->benchmarks[$m['target']]) . ' ~ ' . implode(' + ', array_map(fn ($f) => $this->link($this->benchmarks[$f]), $m['features'])),
             self::esc($m['method_name']), $m['n_models'], self::error($m['loo_rmse_pp']),
@@ -872,7 +867,7 @@ final class Pages
     private function benchmarkList(): string
     {
         $groups = [];
-        foreach ($this->listed as $b) {
+        foreach ($this->benchmarks as $b) {
             $groups[$b['capability']][] = '<li>' . $this->link($b) . '</li>';
         }
         return implode('', array_map(
@@ -892,12 +887,6 @@ final class Pages
     {
         $e = $s['estimate'];
         return $e === null ? 'measured' : 'estimated' . ($e['error_pp'] === null ? '' : ' ± ' . self::error($e['error_pp'])) . ", {$e['confidence']} confidence";
-    }
-
-    /** A model's scores (API objects) on the listed benchmarks. */
-    private function listedScores(string $slug): array
-    {
-        return array_filter($this->api->model($slug)['scores'], fn ($s) => isset($this->listed[$s['benchmark']]));
     }
 
     /** an error in percentage points; a dash when there is none (a fit with no cross-validated error) */

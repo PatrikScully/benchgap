@@ -380,7 +380,7 @@ def test_api(server):
     assert detail["mapping"]["points"] and detail["mapping"]["curve"]
     headers, csv_text = get(server, "/api/v1/scores.csv")
     assert headers["Content-Type"].startswith("text/csv")
-    # the API serves every score, listed benchmark or not
+    # the CSV has every score the JSON has
     assert len(csv_text.strip().splitlines()) == len(get_json(server, "/api/v1/scores.json")["scores"]) + 1
     for path in ["/api/v1/models/no-such-model.json", "/api/v1/mappings/999999.json", "/api/v1/nope"]:
         with pytest.raises(urllib.error.HTTPError) as err:
@@ -417,11 +417,12 @@ def test_api_is_described_everywhere(server):
     assert set(get_json(server, f"/api/v1/mappings/{mapping['id']}.json")["mapping"]) == fields("MappingDetail")
     assert set(get_json(server, "/api/v1/index.json")) == fields("About") | fields("Index")
     # the search's documents, each of its kind
+    # (a search's note: only for a typo read as a name)
     model, bench = _listed(server, "models")[0], _listed(server, "benchmarks")[0]
     one = next(s for s in get_json(server, "/api/v1/scores.json")["scores"] if s["model"] == model["slug"])
-    assert set(_search(server, model=one["model"], benchmark=one["benchmark"])[1]) == fields("SearchScore") - {"note"}   # (note: only for a typo read as a name)
-    assert set(_search(server, model=model["slug"])[1]) == fields("SearchModelScores") - {"note"}   # (note: only for a typo read as a name)
-    assert set(_search(server, benchmark=bench["key"])[1]) == fields("SearchLeaderboard") - {"note"}   # (note: only for a typo read as a name)
+    assert set(_search(server, model=one["model"], benchmark=one["benchmark"])[1]) == fields("SearchScore") - {"note"}
+    assert set(_search(server, model=model["slug"])[1]) == fields("SearchModelScores") - {"note"}
+    assert set(_search(server, benchmark=bench["key"])[1]) == fields("SearchLeaderboard") - {"note"}
     assert set(get_json(server, "/api/v1/")["search"]) == fields("SearchUsage")
     assert set(_search(server, model="")[1]) == fields("SearchHelp")
     hidden = next(m for m in get_json(server, "/data/benchgap.json")["models"] if not m["listed"])
@@ -566,7 +567,7 @@ def test_pages_and_sitemap(server):
 def test_llms_txt(server):
     headers, llms = get(server, "/llms.txt")
     assert headers["Content-Type"].startswith("text/markdown") and llms.startswith("# benchgap\n\n> benchgap is")
-    benchmarks = [b for b in get_json(server, "/api/v1/benchmarks.json")["benchmarks"] if b["listed"]]
+    benchmarks = get_json(server, "/api/v1/benchmarks.json")["benchmarks"]
     assert all(f"]({b['page']}.md)" in llms for b in benchmarks)
     assert "## Compare models" in llms and "/compare/{a}/{b}.md" in llms
     assert "## Paper" in llms and "https://doi.org/10.21203/rs.3.rs-11552635/v1" in llms
@@ -601,7 +602,8 @@ def test_markdown_pages(server):
 # -- search (Api::search) ------------------------------------------------------------------------
 
 def _listed(server, kind):
-    return [x for x in get_json(server, f"/api/v1/{kind}.json")[kind] if x["listed"]]
+    """the models or benchmarks the site lists: all the API holds"""
+    return get_json(server, f"/api/v1/{kind}.json")[kind]
 
 
 def _search(server, **params):
@@ -726,10 +728,10 @@ def test_api_shows_only_the_site(server):
     scores = get_json(server, "/api/v1/scores.json")["scores"]
     assert len(scores) == sum(s["b"] in listed for s in whole["scores"]) and {s["benchmark"] for s in scores} <= {b["key"] for b in benches}
     assert len(get(server, "/api/v1/scores.csv")[1].strip().splitlines()) == len(scores) + 1
-    pairs = {(m["from"], m["to"]) for m in get_json(server, "/api/v1/mappings.json")["mappings"]}
-    assert pairs == {(key[m["from"]], key[m["to"]]) for m in whole["mappings"] if m["from"] in listed and m["to"] in listed}
-    assert all(s["estimate"]["mapping_id"] is None or s["estimate"]["mapping_id"] in {m["id"] for m in get_json(server, "/api/v1/mappings.json")["mappings"]}
-               for s in scores if s["estimate"])
+    mappings = get_json(server, "/api/v1/mappings.json")["mappings"]
+    assert {(m["from"], m["to"]) for m in mappings} == {(key[m["from"]], key[m["to"]]) for m in whole["mappings"] if m["from"] in listed and m["to"] in listed}
+    ids = {m["id"] for m in mappings}
+    assert all(s["estimate"]["mapping_id"] in ids | {None} for s in scores if s["estimate"])
     for path in (f"/api/v1/models/{hidden_model['slug']}.json", f"/api/v1/benchmarks/{hidden_bench['key']}.json",
                  f"/b/{hidden_bench['key']}.md", f"/model/{hidden_model['slug']}.md", f"/data/model/{hidden_model['slug']}.json"):
         with pytest.raises(urllib.error.HTTPError) as err:
@@ -740,16 +742,12 @@ def test_api_shows_only_the_site(server):
         assert status in (300, 404) and doc["error"] != "no_score", params
         names = {d.get("slug") or d.get("name") for d in doc.get("did_you_mean", []) + doc.get("matches", [])}
         assert hidden_model["slug"] not in names and hidden_bench["key"].split("/")[0] not in names
-    # a leaderboard lists listed models only; a model's scores, listed benchmarks only
-    listed_models = {m["slug"] for m in models if m["listed"]}
-    listed_benches = {b["name"] for b in benches if b["listed"]}
-    bench = max((b for b in benches if b["listed"]), key=lambda b: b["n_measured"])
+    # a search's leaderboard and model scores: as the API's
+    bench = max(benches, key=lambda b: b["n_measured"])
     _, board = _search(server, benchmark=bench["key"], limit=500)
-    assert {r["model"] for r in board["scores"]} <= listed_models
-    assert board["n_scores"] == sum(s["model"] in listed_models for s in get_json(server, f"/api/v1/benchmarks/{bench['key']}.json")["scores"])
-    model = next(m for m in models if m["listed"])
-    _, mine = _search(server, model=model["slug"])
-    assert {r["benchmark"] for r in mine["scores"]} <= listed_benches
+    assert board["n_scores"] == len(board["scores"]) == len(get_json(server, f"/api/v1/benchmarks/{bench['key']}.json")["scores"])
+    _, mine = _search(server, model=models[0]["slug"])
+    assert len(mine["scores"]) == len(get_json(server, f"/api/v1/models/{models[0]['slug']}.json")["scores"])
     # no method, mapping or curve in any of them
     row = {"score", "source", "confidence", "error_pp"}
     assert all(set(r) <= row | {"rank", "model", "name"} for r in board["scores"])

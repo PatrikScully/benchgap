@@ -62,22 +62,27 @@ final class Api
         $listed = array_filter(array_column($data['benchmarks'], 'listed', 'id'));
         $data['benchmarks'] = array_values(array_filter($data['benchmarks'], fn ($b) => $b['listed']));
         $data['models'] = array_values(array_filter($data['models'], fn ($m) => $m['listed']));
-        // (a model is listed when it has a score on a listed benchmark)
-        $data['scores'] = array_values(array_filter($data['scores'], fn ($s) => isset($listed[$s['b']])));
         $data['mappings'] = array_values(array_filter($data['mappings'], fn ($m) => isset($listed[$m['from']], $listed[$m['to']])));
         $data['cross_multi_mappings'] = array_values(array_filter($data['cross_multi_mappings'],
             fn ($m) => isset($listed[$m['to']]) && !array_diff_key(array_flip($m['from']), $listed)));
-        $this->data = $data;
         $this->mapping = array_column($data['mappings'], null, 'id');
         $this->benchByKey = array_column($data['benchmarks'], null, 'key');
         $this->modelBySlug = array_column($data['models'], null, 'slug');
+        // the scores on listed benchmarks (whose models are the listed ones), indexed in the same pass
+        $scores = [];
         foreach ($data['scores'] as $s) {
+            if (!isset($listed[$s['b']])) {
+                continue;
+            }
+            $scores[] = $s;
             $this->scoresBy['benchmark'][$s['b']][] = $s;
             $this->scoresBy['model'][$s['m']][] = $s;
             if ($s['s'] === 'e' && $s['via']['kind'] === 'uni') {
                 $this->scoresBy['mapping'][$s['via']['mapping']][] = $s;
             }
         }
+        $data['scores'] = $scores;
+        $this->data = $data;
         $meta = $data['meta'];
         $this->about = [
             'api_version' => self::VERSION,
@@ -482,7 +487,7 @@ final class Api
         asort($distance);
         $order = array_keys($distance);
         $digits = fn (string $k) => preg_replace('/\D+/', '', $k);
-        if ($order && $distance[$order[0]] === 1 && ($distance[$order[1] ?? -1] ?? PHP_INT_MAX) > 1
+        if ($order && $distance[$order[0]] === 1 && (count($order) < 2 || $distance[$order[1]] > 1)
             && $digits($nearest[$order[0]]) === $digits($q)) {
             return ['close', [$candidates[$order[0]]['row']]];
         }
@@ -577,13 +582,18 @@ final class Api
         if ($this->examples !== null) {
             return $this->examples;
         }
-        $home = $this->benchByKey[$this->home()] ?? null;
-        $b = $home ?? $this->data['benchmarks'][0] ?? null;
+        $b = $this->benchByKey[$this->home()] ?? $this->data['benchmarks'][0] ?? null;
         $scores = $this->scoresBy['benchmark'][$b['id'] ?? 0] ?? [];
-        $top = array_values(array_filter($scores, fn ($s) => $s['s'] === 'm'))[0] ?? array_values($scores)[0] ?? null;
+        $top = $scores[0] ?? null;
+        foreach ($scores as $s) {
+            if ($s['s'] === 'm') {
+                $top = $s;
+                break;
+            }
+        }
         $m = $top !== null ? $this->model[$top['m']] : ($this->data['models'][0] ?? null);
         // as a person would type it: τ²-bench as tau2 bench
-        $loose = fn (string $label) => trim(preg_replace('/[^a-z0-9.]+/', ' ', strtr(strtolower($label), self::SEARCH_SPELLING)));
+        $loose = fn (string $label) => trim(preg_replace('/[^a-z0-9.]+/', ' ', self::spell($label)));
         $examples = [];
         if ($top !== null) {
             $examples[] = ["{$m['name']}'s score on {$b['label']}", $this->searchUrl(['model' => $loose($m['name']), 'benchmark' => $loose($b['label'])])];
@@ -678,7 +688,13 @@ final class Api
     /** a name as a search compares it: lowercase letters and digits only */
     public static function searchKey(string $name): string
     {
-        return preg_replace('/[^a-z0-9]+/', '', strtr(strtolower($name), self::SEARCH_SPELLING));
+        return preg_replace('/[^a-z0-9]+/', '', self::spell($name));
+    }
+
+    /** a name lowercase, with its characters that have a plain spelling spelled so */
+    private static function spell(string $name): string
+    {
+        return strtr(strtolower($name), self::SEARCH_SPELLING);
     }
 
     // -- objects -------------------------------------------------------------------

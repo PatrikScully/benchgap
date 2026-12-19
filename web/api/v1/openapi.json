@@ -1762,6 +1762,10 @@
               }
             }
           },
+          "units": {
+            "type": "string",
+            "description": "The units of score and error_pp."
+          },
           "data_retrieved_at": {
             "type": "string"
           },
@@ -1845,6 +1849,10 @@
           },
           "hint": {
             "type": "string"
+          },
+          "units": {
+            "type": "string",
+            "description": "The units of score and error_pp."
           },
           "data_retrieved_at": {
             "type": "string"
@@ -1938,6 +1946,10 @@
           },
           "hint": {
             "type": "string"
+          },
+          "units": {
+            "type": "string",
+            "description": "The units of score and error_pp."
           },
           "data_retrieved_at": {
             "type": "string"

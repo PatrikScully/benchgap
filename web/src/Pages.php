@@ -98,7 +98,8 @@ final class Pages
             '## Query the API', '',
             "Look up a score by name, with no slug or key: " . Api::SEARCH . '. '
                 . 'Names are matched loosely (gpt 5, GPT-5 and gpt5 are the same); a model alone gives its scores, a benchmark alone its leaderboard. '
-                . "The answers are small JSON documents; a name that fits several, or none, answers with the names to try. Examples ([more]($site/api.md)):",
+                . 'The answers are small JSON documents; a name that fits several, or none, answers with the names to try. '
+                . 'Scores are fractions from 0 to 1 (0.614 is 61.4%), and error_pp is in percentage points. ' . "Examples ([more]($site/api.md)):",
             '',
             ...array_map(fn ($e) => "- [{$e[0]}]({$e[1]})", $this->api->searchExamples()),
             '',
@@ -634,6 +635,7 @@ final class Pages
             . 'Names are matched loosely: case, spaces and punctuation do not count (<code>gpt 5</code>, <code>GPT-5</code> and <code>gpt5</code> are the same), '
             . 'an exact name wins over longer ones that contain it, and a benchmark without a version is its current one. '
             . 'Only what the site shows is searched: listed models and benchmarks, and of a score, its source, confidence, error and, for an estimate, why its confidence is not high and the measured scores it came from.</p>'
+            . '<p>Scores are fractions from 0 to 1 (0.614 is 61.4%), and <code>error_pp</code> is in percentage points (the ± on the site).</p>'
             . '<ul><li><b>model and benchmark</b>: the one score</li><li><b>model</b>: the model and its score on every benchmark it has one on</li>'
             . '<li><b>benchmark</b>: its leaderboard, the top <code>limit</code> (' . Api::SEARCH_LIMIT . ' unless given, at most ' . Api::SEARCH_MAX . ')</li></ul>'
             . '<p>A name that fits several answers HTTP 300 with the matches, one that fits none 404 with the closest names, each with the URL to repeat the search with. '

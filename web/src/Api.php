@@ -380,6 +380,7 @@ final class Api
     // shows. Its documents are small (a few to a few tens of KB), where the lists are megabytes.
 
     public const SEARCH = self::URL . '/search?model={model}&benchmark={benchmark}';   // the search's URL template
+    public const SEARCH_UNITS = 'score: a fraction from 0 to 1 (0.614 is 61.4%); error_pp: percentage points (the ± on the site)';
     public const SEARCH_LIMIT = 50;
     public const SEARCH_MAX = 500;
     private const SEARCH_SHOWN = 20;      // matches listed with an ambiguous query
@@ -430,7 +431,7 @@ final class Api
     /** a search's answer for the model, the benchmark or both it found */
     private function searchFound(?array $m, ?array $b, int $limit): array
     {
-        $about = ['data_retrieved_at' => $this->about['data_retrieved_at'], 'data_notice' => self::DATA_NOTICE];
+        $about = ['units' => self::SEARCH_UNITS, 'data_retrieved_at' => $this->about['data_retrieved_at'], 'data_notice' => self::DATA_NOTICE];
         $hint = fn (string $p) => "Add &$p= (a row's $p) for one score, with an estimate's reasons and the measured scores it came from.";
         if ($m !== null && $b !== null) {
             $s = $this->scoreOf($m['id'], $b['id']);

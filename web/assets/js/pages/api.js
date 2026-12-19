@@ -234,6 +234,7 @@ export function renderApi(data, arg, signal) {
         an exact name wins over longer ones that contain it, and a benchmark without a version is its current one. Only what the site shows
         is searched: listed models and benchmarks, and of a score, its source, confidence, error and, for an estimate, why its confidence is
         not high and the measured scores it came from.</p>
+        <p>Scores are fractions from 0 to 1 (0.614 is 61.4%), and <code>error_pp</code> is in percentage points (the ± on the site).</p>
         <ul>
           <li><b>model and benchmark</b>: the one score</li>
           <li><b>model</b>: the model and its score on every benchmark it has one on</li>

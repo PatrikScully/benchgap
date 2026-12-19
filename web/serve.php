@@ -115,8 +115,8 @@ function snapshot(): array
 function cached(Request $request, Handler $handler): Response
 {
     $path = $request->getUri()->getPath();
-    // nor a request with a query (a search): the kept response is the path's
-    if ($request->getMethod() !== 'GET' || str_starts_with($path, '/data/score/') || $request->getUri()->getQuery() !== '') {
+    // nor a search: its query makes it, and the kept response is the path's (every other path ignores its query)
+    if ($request->getMethod() !== 'GET' || str_starts_with($path, '/data/score/') || $path === '/api/v1/search') {
         return $handler->handle($request);
     }
     $file = cacheFile(sha1($path) . '.response');
@@ -163,7 +163,8 @@ function respond(Response $response, string $body, string $type): Response
 // a document as JSON; a list given as a generator is written item by item, so it is never all in memory
 function json(array $document): string
 {
-    $encode = fn (mixed $x): string => json_encode($x, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    // text that is not UTF-8 (a query or a path echoed back) gets U+FFFD where its bad bytes were
+    $encode = fn (mixed $x): string => json_encode($x, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
     if (!array_filter($document, fn ($x) => $x instanceof Generator)) {
         return $encode($document);
     }

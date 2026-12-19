@@ -521,24 +521,33 @@ final class Api
     }
 
     /**
-     * Three searches that find something in this build: one score (the home leaderboard's best
-     * measured one), a model's scores, a leaderboard. As [what it does, URL].
+     * Up to three searches that find something in this build: one score (the home leaderboard's best
+     * listed one, measured if it has one), a model's scores, a leaderboard. As [what it does, URL];
+     * fewer when the build has no listed benchmark, model or score for them.
      */
     public function searchExamples(): array
     {
         if ($this->examples !== null) {
             return $this->examples;
         }
-        $b = $this->benchByKey[$this->home()];
-        $top = array_values(array_filter($this->scoresBy['benchmark'][$b['id']] ?? [],
-            fn ($s) => $s['s'] === 'm' && $this->model[$s['m']]['listed']))[0] ?? null;
-        $m = $top === null ? $this->searchCandidates('model')[0]['row'] : $this->model[$top['m']];
-        $loose = fn (string $label) => strtolower(trim(preg_replace('/[^A-Za-z0-9.]+/', ' ', $label)));   // as a person would type it
-        return $this->examples = [
-            ["{$m['name']}'s score on {$b['label']}", $this->searchUrl(['model' => $loose($m['name']), 'benchmark' => $loose($b['label'])])],
-            ["{$m['name']}'s scores on every benchmark", $this->searchUrl(['model' => $loose($m['name'])])],
-            ["the top 10 on {$b['label']}", $this->searchUrl(['benchmark' => $loose($b['label']), 'limit' => 10])],
-        ];
+        $home = $this->benchByKey[$this->home()] ?? null;
+        $b = $home !== null && $home['listed'] ? $home : ($this->searchCandidates('benchmark')[0]['row'] ?? null);
+        $scores = array_filter($this->scoresBy['benchmark'][$b['id'] ?? 0] ?? [], fn ($s) => $this->model[$s['m']]['listed']);
+        $top = array_values(array_filter($scores, fn ($s) => $s['s'] === 'm'))[0] ?? array_values($scores)[0] ?? null;
+        $m = $top !== null ? $this->model[$top['m']] : ($this->searchCandidates('model')[0]['row'] ?? null);
+        // as a person would type it: τ²-bench as tau2 bench
+        $loose = fn (string $label) => trim(preg_replace('/[^a-z0-9.]+/', ' ', strtr(strtolower($label), self::SEARCH_SPELLING)));
+        $examples = [];
+        if ($top !== null) {
+            $examples[] = ["{$m['name']}'s score on {$b['label']}", $this->searchUrl(['model' => $loose($m['name']), 'benchmark' => $loose($b['label'])])];
+        }
+        if ($m !== null) {
+            $examples[] = ["{$m['name']}'s scores on every benchmark", $this->searchUrl(['model' => $loose($m['name'])])];
+        }
+        if ($b !== null) {
+            $examples[] = ["the top 10 on {$b['label']}", $this->searchUrl(['benchmark' => $loose($b['label']), 'limit' => 10])];
+        }
+        return $this->examples = $examples;
     }
 
     /** a search's URL; its parameters in a fixed order, only model, benchmark and limit */

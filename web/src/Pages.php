@@ -628,8 +628,12 @@ final class Pages
     private function searchSection(): string
     {
         $examples = $this->api->searchExamples();
-        parse_str((string) parse_url($examples[0][1], PHP_URL_QUERY), $query);
-        $sample = json_encode($this->api->search($query)[1], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+        $sample = '';
+        if ($examples) {
+            parse_str((string) parse_url($examples[0][1], PHP_URL_QUERY), $query);
+            $sample = '<h3 class="h3">The first example\'s response</h3><pre>' . self::esc(json_encode($this->api->search($query)[1],
+                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE)) . '</pre>';
+        }
         return '<section class="section"><h2 class="h2">Search</h2>'
             . '<p>Find a model or a benchmark by name, with no slug or key: <code>' . self::esc(Api::SEARCH . '&limit={limit}') . '</code>. '
             . 'Names are matched loosely: case, spaces and punctuation do not count (<code>gpt 5</code>, <code>GPT-5</code> and <code>gpt5</code> are the same), '
@@ -640,7 +644,7 @@ final class Pages
             . '<p>A name that fits several answers HTTP 300 with the matches, one that fits none 404 with the closest names, each with the URL to repeat the search with.</p>'
             . '<h3 class="h3">Examples</h3><ul>'
             . implode('', array_map(fn ($e) => '<li>' . self::esc(ucfirst($e[0])) . ': <a href="' . self::esc($e[1]) . '">' . self::esc($e[1]) . '</a></li>', $examples))
-            . '</ul><h3 class="h3">The first example\'s response</h3><pre>' . self::esc($sample) . '</pre></section>';
+            . "</ul>$sample</section>";
     }
 
     /** the 404 page (as renderNotFound, assets/js/ui.js) */

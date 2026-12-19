@@ -785,3 +785,30 @@ def test_agent_hint_on_pages(server):
     # the API page's own data: the search's examples
     api = get_json(server, "/data/api.json")
     assert api["search"] == examples and (api["search_limit"], api["search_max"]) == (50, 500)
+
+
+def test_search_odd_input(server):
+    # bytes that are not UTF-8, in a search or an API path: still the JSON 404, the bad bytes replaced
+    status, doc = _search(server, model=b"\xff")
+    assert status == 404 and doc["query"] == "\ufffd"
+    with pytest.raises(urllib.error.HTTPError) as err:
+        get(server, "/api/v1/%FF")
+    assert err.value.code == 404 and json.loads(err.value.read())["path"] == "/api/v1/\ufffd"
+
+
+def test_search_examples_without_the_home_benchmark():
+    """The examples need no home benchmark: a listed one stands in; a label is typed as it is
+    spelled (τ² as tau2), so each example finds what it names."""
+    bench = {"id": 1, "key": "tau2-bench/current", "label": "τ²-bench results", "listed": True, "capability": "c", "harness": "h",
+             "source_url": "", "description": None, "n_measured": 1, "n_estimated": 0}
+    other = bench | {"id": 2, "key": "bench-x/current", "label": "Bench X"}
+    model = {"id": 1, "slug": "m-1", "name": "M 1", "listed": True, "provider": "p", "n_measured": 1, "n_estimated": 0}
+    data = {"benchmarks": [bench, other], "models": [model], "mappings": [],
+            "scores": [{"m": 1, "b": 1, "v": 0.5, "s": "m"}, {"m": 1, "b": 2, "v": 0.4, "s": "m"}],
+            "meta": {"generated_at": "", "retrieved_at": "", "harnesses": [], "counts": {}, "home": "no-such/current", "providers": {}}}
+    out = json.loads(php(
+        f"$api = new Benchgap\\Api(json_decode({json.dumps(json.dumps(data))}, true)); $out = [];"
+        " foreach ($api->searchExamples() as [$what, $url]) { parse_str(parse_url($url, PHP_URL_QUERY), $q); $out[] = [$url, $api->search($q)[0]]; }"
+        " echo json_encode($out);"
+    ))
+    assert [status for _, status in out] == [200, 200, 200] and "benchmark=tau2%20bench%20results" in out[0][0]

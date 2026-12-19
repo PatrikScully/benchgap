@@ -86,11 +86,11 @@ final class Site
         return $this->board($this->data['meta']['home']);
     }
 
-    /** A model's id and its scores on the listed benchmarks; null if there is no such model. */
+    /** A model's id and its scores on the listed benchmarks; null if there is no such model, or it has none (not listed). */
     public function model(string $slug): ?array
     {
         $m = $this->modelBySlug[$slug] ?? null;
-        return $m === null ? null : [
+        return $m === null || !$m['listed'] ? null : [
             'model' => $m['id'],
             'scores' => array_values(array_filter($this->byModel[$m['id']] ?? [], fn ($s) => isset($this->listed[$s['b']]))),
         ];

@@ -4,7 +4,7 @@
     "title": "benchgap API",
     "version": "1.2.0",
     "summary": "LLM benchmark scores, measured and estimated, as JSON.",
-    "description": "Read-only API over the benchgap score database. Every resource is regenerated whenever the data is rebuilt and revalidated with an ETag; there is no authentication, no rate limit beyond the host's, and CORS is open. Scores are fractions in [0, 1]. Each score is either `measured` (taken from a public leaderboard) or `estimated` (predicted from the same model's measured scores: one calibrated benchmark, or several combined by a multivariate fit), and every estimate carries its cross-validated error and a confidence level.",
+    "description": "Read-only API over the benchgap score database, holding what the site shows: the listed benchmarks (at least one estimate and at least 10 models), their scores and the models with one, and the calibrations and multivariate fits between listed benchmarks. The harness-tax analysis, as its page, covers every registered benchmark family. Every resource is regenerated whenever the data is rebuilt and revalidated with an ETag; there is no authentication, no rate limit beyond the host's, and CORS is open. Scores are fractions in [0, 1]. Each score is either `measured` (taken from a public leaderboard) or `estimated` (predicted from the same model's measured scores: one calibrated benchmark, or several combined by a multivariate fit), and every estimate carries its cross-validated error and a confidence level.",
     "contact": {
       "url": "https://github.com/hollorol/benchgap"
     }
@@ -127,7 +127,7 @@
             }
           },
           "404": {
-            "description": "The name fits none, or only what the site does not list, or the model has no score on the benchmark",
+            "description": "The name fits none, or the model has no score on the benchmark",
             "content": {
               "application/json": {
                 "schema": {
@@ -774,7 +774,7 @@
           },
           "listed": {
             "type": "boolean",
-            "description": "Whether the site lists the benchmark: it has at least one estimate and at least 10 models, measured or estimated."
+            "description": "Always true: the API holds the benchmarks the site lists (at least one estimate and at least 10 models, measured or estimated)."
           },
           "url": {
             "type": "string",
@@ -817,7 +817,7 @@
           },
           "listed": {
             "type": "boolean",
-            "description": "Whether the site lists the model: it has a score on a listed benchmark. Its counts are of listed benchmarks."
+            "description": "Always true: the API holds the models the site lists (those with a score on a listed benchmark)."
           },
           "url": {
             "type": "string",
@@ -931,7 +931,7 @@
               "integer",
               "null"
             ],
-            "description": "The calibration used (resolve with `mappings/{id}.json`); null for multivariate estimates."
+            "description": "The calibration used (resolve with `mappings/{id}.json`); null for multivariate estimates, and for the few whose calibration starts at a benchmark the site does not list (its input is still named in inputs)."
           },
           "inputs": {
             "type": "array",
@@ -1949,7 +1949,7 @@
       },
       "SearchMiss": {
         "type": "object",
-        "description": "A name that fits several (300, matches), none (404, did_you_mean), only models or benchmarks the site does not list (404, not_listed), or a model with no score on the benchmark (404, no_score).",
+        "description": "A name that fits several (300, matches) or none (404, did_you_mean), or a model with no score on the benchmark (404, no_score).",
         "required": [
           "error"
         ],
@@ -1959,7 +1959,6 @@
             "enum": [
               "ambiguous",
               "not_found",
-              "not_listed",
               "no_score"
             ]
           },
@@ -1993,19 +1992,6 @@
               "type": "object",
               "additionalProperties": {
                 "type": "string"
-              }
-            }
-          },
-          "not_listed": {
-            "type": "array",
-            "description": "The unlisted models (or benchmarks) the name fits, each with its JSON (url), which holds its scores.",
-            "items": {
-              "type": "object",
-              "additionalProperties": {
-                "type": [
-                  "string",
-                  "null"
-                ]
               }
             }
           },

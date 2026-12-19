@@ -6,7 +6,10 @@ namespace Benchgap;
 
 /**
  * The public API (api/v1/...): the site's data document (Snapshot) as
- * read-only resources with stable, human-readable keys. Benchmarks are
+ * read-only resources with stable, human-readable keys. It holds what the site shows:
+ * the listed benchmarks, their scores and the models with one, and the calibrations and
+ * fits between listed benchmarks (as Site's documents); the harness tax, as its page, every
+ * registered family. Benchmarks are
  * addressed by name/version and models by slug, never by database ids, which
  * change between builds; mappings keep their id, the only handle they have.
  * The endpoints are described in web/api/v1/openapi.json.
@@ -39,7 +42,9 @@ final class Api
         'score', 'source', 'confidence', 'error_pp', 'extrapolated', 'method', 'inputs',
     ];
 
-    // snapshot rows by database id, and by their public keys
+    private readonly array $data;   // the snapshot, narrowed to what the site shows
+    // snapshot rows by database id (all of them: an estimate on a listed benchmark may come from a
+    // score measured on an unlisted one), and the listed ones by their public keys
     private array $bench;
     private array $model;
     private array $mapping;
@@ -50,10 +55,19 @@ final class Api
     private array $scoresBy = ['benchmark' => [], 'model' => [], 'mapping' => []];
     private array $about;           // fields every JSON document carries
 
-    public function __construct(private readonly array $data)
+    public function __construct(array $data)
     {
         $this->bench = array_column($data['benchmarks'], null, 'id');
         $this->model = array_column($data['models'], null, 'id');
+        $listed = array_filter(array_column($data['benchmarks'], 'listed', 'id'));
+        $data['benchmarks'] = array_values(array_filter($data['benchmarks'], fn ($b) => $b['listed']));
+        $data['models'] = array_values(array_filter($data['models'], fn ($m) => $m['listed']));
+        // (a model is listed when it has a score on a listed benchmark)
+        $data['scores'] = array_values(array_filter($data['scores'], fn ($s) => isset($listed[$s['b']])));
+        $data['mappings'] = array_values(array_filter($data['mappings'], fn ($m) => isset($listed[$m['from']], $listed[$m['to']])));
+        $data['cross_multi_mappings'] = array_values(array_filter($data['cross_multi_mappings'],
+            fn ($m) => isset($listed[$m['to']]) && !array_diff_key(array_flip($m['from']), $listed)));
+        $this->data = $data;
         $this->mapping = array_column($data['mappings'], null, 'id');
         $this->benchByKey = array_column($data['benchmarks'], null, 'key');
         $this->modelBySlug = array_column($data['models'], null, 'slug');
@@ -428,26 +442,24 @@ final class Api
             return [200, ['model' => $this->modelRef($m), 'benchmark' => $this->benchRef($b)] + $this->searchScore($s, true) + $about];
         }
         if ($m !== null) {
-            $listed = array_filter($this->scoresBy['model'][$m['id']] ?? [], fn ($s) => $this->bench[$s['b']]['listed']);
             $rows = array_map(fn ($s) => ['benchmark' => $this->searchName($this->bench[$s['b']]), 'label' => $this->bench[$s['b']]['label']]
-                + $this->searchScore($s), $listed);
+                + $this->searchScore($s), $this->scoresBy['model'][$m['id']] ?? []);
             usort($rows, fn ($x, $y) => strcasecmp($x['label'], $y['label']));
             return [200, ['model' => $this->modelRef($m), 'n_scores' => count($rows), 'scores' => $rows, 'hint' => $hint('benchmark')] + $about];
         }
         // highest first (Snapshot)
-        $listed = array_values(array_filter($this->scoresBy['benchmark'][$b['id']] ?? [], fn ($s) => $this->model[$s['m']]['listed']));
+        $scores = $this->scoresBy['benchmark'][$b['id']] ?? [];
         $rows = [];
-        foreach (array_slice($listed, 0, $limit) as $i => $s) {
+        foreach (array_slice($scores, 0, $limit) as $i => $s) {
             $rows[] = ['rank' => $i + 1, 'model' => $this->model[$s['m']]['slug'], 'name' => $this->model[$s['m']]['name']] + $this->searchScore($s);
         }
-        return [200, ['benchmark' => $this->benchRef($b), 'n_scores' => count($listed), 'limit' => $limit, 'scores' => $rows,
+        return [200, ['benchmark' => $this->benchRef($b), 'n_scores' => count($scores), 'limit' => $limit, 'scores' => $rows,
             'hint' => $hint('model')] + $about];
     }
 
     /**
-     * The models or benchmarks ($kind) a query names, as [how, the snapshot rows]: of the listed ones,
-     * 'one' and that one or 'many' and those; else 'unlisted' and the unlisted ones it names; else
-     * 'close' and the one listed name a letter away (a typo: claud opus is Claude Opus, but never
+     * The models or benchmarks ($kind) a query names, as [how, the snapshot rows]: 'one' and that
+     * one or 'many' and those; else 'close' and the one listed name a letter away (a typo: claud opus is Claude Opus, but never
      * another version: its digits must agree); else 'none' and the closest names.
      */
     public function match(string $kind, string $query): array
@@ -455,9 +467,6 @@ final class Api
         $candidates = $this->searchCandidates($kind);
         if ($hits = $this->matchIn($kind, $candidates, $query)) {
             return [count($hits) === 1 ? 'one' : 'many', $hits];
-        }
-        if ($hits = $this->matchIn($kind, $this->searchCandidates($kind, false), $query)) {
-            return ['unlisted', $hits];
         }
         // the closest by edit distance, of the query to any of a candidate's names
         $q = self::searchKey($query);
@@ -517,14 +526,6 @@ final class Api
             : ['name' => $this->searchName($row), 'label' => $row['label']])
             + ['search' => $this->searchUrl([$kind => $kind === 'model' ? $row['slug'] : $this->searchName($row)] + $query)];
         $doc = ['param' => $kind, 'query' => $q];
-        if ($how === 'unlisted') {
-            $ref = $kind === 'model' ? $this->modelRef(...) : $this->benchRef(...);
-            return [404, ['error' => 'not_listed'] + $doc + [
-                'not_listed' => array_map($ref, array_slice($hits, 0, self::SEARCH_SHOWN)),
-                'hint' => "That names a {$kind} in the data that the site does not list, so the search does not show it."
-                    . ' Its scores, measured and estimated, are in its JSON (url).',
-            ]];
-        }
         if ($how === 'many') {
             return [300, ['error' => 'ambiguous'] + $doc + [
                 'n_matches' => count($hits),
@@ -535,8 +536,8 @@ final class Api
         }
         return [404, ['error' => 'not_found'] + $doc + [
             'did_you_mean' => array_map($entry, $hits),
-            'hint' => "No listed {$kind} has that name. Repeat the request with one of these, or see "
-                . self::URL . ($kind === 'model' ? '/models.json' : '/benchmarks.json') . ' (only those with listed: true are on the site).',
+            'hint' => "No {$kind} on the site has that name. Repeat the request with one of these, or see "
+                . self::URL . ($kind === 'model' ? '/models.json' : '/benchmarks.json') . '.',
         ]];
     }
 
@@ -577,10 +578,10 @@ final class Api
             return $this->examples;
         }
         $home = $this->benchByKey[$this->home()] ?? null;
-        $b = $home !== null && $home['listed'] ? $home : ($this->searchCandidates('benchmark')[0]['row'] ?? null);
-        $scores = array_filter($this->scoresBy['benchmark'][$b['id'] ?? 0] ?? [], fn ($s) => $this->model[$s['m']]['listed']);
+        $b = $home ?? $this->data['benchmarks'][0] ?? null;
+        $scores = $this->scoresBy['benchmark'][$b['id'] ?? 0] ?? [];
         $top = array_values(array_filter($scores, fn ($s) => $s['s'] === 'm'))[0] ?? array_values($scores)[0] ?? null;
-        $m = $top !== null ? $this->model[$top['m']] : ($this->searchCandidates('model')[0]['row'] ?? null);
+        $m = $top !== null ? $this->model[$top['m']] : ($this->data['models'][0] ?? null);
         // as a person would type it: τ²-bench as tau2 bench
         $loose = fn (string $label) => trim(preg_replace('/[^a-z0-9.]+/', ' ', strtr(strtolower($label), self::SEARCH_SPELLING)));
         $examples = [];
@@ -626,7 +627,7 @@ final class Api
             $out += [
                 'reasons' => $e['reasons'] ?? null,
                 'from' => $e === null ? null
-                    : array_map(fn ($i) => ['benchmark' => $this->benchByKey[$i['benchmark']]['label'], 'score' => $i['score']], $e['inputs']),
+                    : array_map(fn ($f) => ['benchmark' => $this->bench[$f['b']]['label'], 'score' => $f['v']], $s['via']['from']),
             ];
         }
         return $out;
@@ -655,18 +656,18 @@ final class Api
     }
 
     /**
-     * The listed (or the unlisted) models or benchmarks, each as its row, the names a search may give exactly (raw:
+     * The models or benchmarks, each as its row, the names a search may give exactly (raw:
      * lowercased) and its names reduced to search keys (keys).
      */
-    private function searchCandidates(string $kind, bool $listed = true): array
+    private function searchCandidates(string $kind): array
     {
-        return $this->candidates["$kind:" . (int) $listed] ??= array_values(array_map(
+        return $this->candidates[$kind] ??= array_map(
             fn ($row) => $kind === 'model'
                 ? ['row' => $row, 'raw' => [strtolower($row['slug'])], 'keys' => self::searchKeys([$row['slug'], $row['name']])]
                 : ['row' => $row, 'raw' => array_map('strtolower', [$row['key'], self::benchName($row)]),
                     'keys' => self::searchKeys([self::benchName($row), $row['key'], $row['label']])],
-            array_filter($kind === 'model' ? $this->data['models'] : $this->data['benchmarks'], fn ($row) => (bool) $row['listed'] === $listed)
-        ));
+            $kind === 'model' ? $this->data['models'] : $this->data['benchmarks']
+        );
     }
 
     private static function searchKeys(array $names): array
@@ -736,7 +737,8 @@ final class Api
                 'method' => $s['method'],
                 'method_name' => $this->methodName($s['method']),
                 'kind' => $uni ? 'univariate' : 'multivariate',
-                'mapping_id' => $uni ? $s['via']['mapping'] : null,
+                // (none for the few whose mapping starts at an unlisted benchmark: not shown either)
+                'mapping_id' => $uni && isset($this->mapping[$s['via']['mapping']]) ? $s['via']['mapping'] : null,
                 'inputs' => array_map(
                     fn ($f) => ['benchmark' => $this->bench[$f['b']]['key'], 'score' => $f['v']],
                     $s['via']['from']

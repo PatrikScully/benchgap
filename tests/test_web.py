@@ -424,7 +424,7 @@ def test_api_is_described_everywhere(server):
     assert set(_search(server, benchmark=bench["key"])[1]) == fields("SearchLeaderboard") - {"note"}   # (note: only for a typo read as a name)
     assert set(get_json(server, "/api/v1/")["search"]) == fields("SearchUsage")
     assert set(_search(server, model="")[1]) == fields("SearchHelp")
-    hidden = next(m for m in get_json(server, "/api/v1/models.json")["models"] if not m["listed"])
+    hidden = next(m for m in get_json(server, "/data/benchgap.json")["models"] if not m["listed"])
     for doc in (_search(server, model="zzqqx")[1], _search(server, model=model["name"][:1])[1], _search(server, model=hidden["slug"])[1]):
         assert set(doc) <= fields("SearchMiss")
 
@@ -443,7 +443,7 @@ def test_pages_and_sitemap(server):
     model = get_json(server, "/api/v1/models.json")["models"][0]
     mappings = get_json(server, "/api/v1/mappings.json")["mappings"]
     mapping = next(m for m in mappings if m["n_estimates"] > 0)
-    unused = next(m for m in mappings if m["n_estimates"] == 0)
+    unused = next((m for m in mappings if m["n_estimates"] == 0), None)   # (the test data's listed ones all make estimates)
     pages = {
         "/": "LLM Benchmark Leaderboard with Estimated Scores",
         "/matrix": "LLM benchmark score matrix",
@@ -550,9 +550,11 @@ def test_pages_and_sitemap(server):
     # the home benchmark's own page is not listed: its canonical URL is the home page's
     # and of the calibrations only those that make estimates: the others are noindex
     assert sitemap.count("<loc>") == 9 + n["benchmarks"] - 1 + n["models"] + sum(m["n_estimates"] > 0 for m in mappings)
-    assert f"<loc>{mapping['page']}</loc>" in sitemap and f"<loc>{unused['page']}</loc>" not in sitemap
-    quiet = get(server, urllib.parse.urlsplit(unused["page"]).path)[1]
-    assert '<meta name="robots" content="noindex">' in quiet and "Fitted on" in quiet
+    assert f"<loc>{mapping['page']}</loc>" in sitemap
+    if unused:
+        assert f"<loc>{unused['page']}</loc>" not in sitemap
+        quiet = get(server, urllib.parse.urlsplit(unused["page"]).path)[1]
+        assert '<meta name="robots" content="noindex">' in quiet and "Fitted on" in quiet
     assert f"<loc>{model['page']}</loc>" in sitemap and "<lastmod>" in sitemap
     home = get_json(server, "/data/site.json")["meta"]["home"]
     assert f"<loc>https://benchgap.net/b/{home}</loc>" not in sitemap
@@ -709,17 +711,35 @@ def test_search_small(server):
         assert len(json.dumps(doc, ensure_ascii=False, separators=(",", ":"))) < 20_000, params
 
 
-def test_search_shows_only_the_site(server):
-    """Only listed models and benchmarks are found, and of a score only what the site shows."""
+def test_api_shows_only_the_site(server):
+    """The API holds what the site shows: the listed benchmarks, their scores and the models
+    with one, and the calibrations between listed benchmarks; the unlisted ones are not found."""
+    whole = get_json(server, "/data/benchgap.json")
+    hidden_model = next(m for m in whole["models"] if not m["listed"])
+    hidden_bench = next(b for b in whole["benchmarks"] if not b["listed"] and "#" not in b["key"])
+    listed = {b["id"] for b in whole["benchmarks"] if b["listed"]}
+    key = {b["id"]: b["key"] for b in whole["benchmarks"]}
     models = get_json(server, "/api/v1/models.json")["models"]
     benches = get_json(server, "/api/v1/benchmarks.json")["benchmarks"]
-    hidden_model = next(m for m in models if not m["listed"])
-    hidden_bench = next(b for b in benches if not b["listed"])
+    assert {m["slug"] for m in models} == {m["slug"] for m in whole["models"] if m["listed"]}
+    assert {b["key"] for b in benches} == {key[i] for i in listed}
+    scores = get_json(server, "/api/v1/scores.json")["scores"]
+    assert len(scores) == sum(s["b"] in listed for s in whole["scores"]) and {s["benchmark"] for s in scores} <= {b["key"] for b in benches}
+    assert len(get(server, "/api/v1/scores.csv")[1].strip().splitlines()) == len(scores) + 1
+    pairs = {(m["from"], m["to"]) for m in get_json(server, "/api/v1/mappings.json")["mappings"]}
+    assert pairs == {(key[m["from"]], key[m["to"]]) for m in whole["mappings"] if m["from"] in listed and m["to"] in listed}
+    assert all(s["estimate"]["mapping_id"] is None or s["estimate"]["mapping_id"] in {m["id"] for m in get_json(server, "/api/v1/mappings.json")["mappings"]}
+               for s in scores if s["estimate"])
+    for path in (f"/api/v1/models/{hidden_model['slug']}.json", f"/api/v1/benchmarks/{hidden_bench['key']}.json",
+                 f"/b/{hidden_bench['key']}.md", f"/model/{hidden_model['slug']}.md", f"/data/model/{hidden_model['slug']}.json"):
+        with pytest.raises(urllib.error.HTTPError) as err:
+            get(server, path)
+        assert err.value.code == 404, path
     for params in ({"model": hidden_model["slug"]}, {"benchmark": hidden_bench["key"]}):
         status, doc = _search(server, **params)
         assert status in (300, 404) and doc["error"] != "no_score", params
         names = {d.get("slug") or d.get("name") for d in doc.get("did_you_mean", []) + doc.get("matches", [])}
-        assert hidden_model["slug"] not in names and hidden_bench["name"] not in names
+        assert hidden_model["slug"] not in names and hidden_bench["key"].split("/")[0] not in names
     # a leaderboard lists listed models only; a model's scores, listed benchmarks only
     listed_models = {m["slug"] for m in models if m["listed"]}
     listed_benches = {b["name"] for b in benches if b["listed"]}
@@ -739,9 +759,9 @@ def test_search_shows_only_the_site(server):
         assert f'"{field}"' not in text, field
 
 
-def test_search_typos_and_unlisted(server):
-    """A name a letter from one listed name (same digits) is read as it, with a note; a name of
-    something the site does not list says so, with its JSON; every row has the same fields."""
+def test_search_typos(server):
+    """A name a letter from one listed name (same digits) is read as it, with a note; every row
+    has the same fields."""
     models = _listed(server, "models")
     keys = [_key(m["name"]) for m in models]
     # a letter dropped from a name no other listed name is near
@@ -757,11 +777,6 @@ def test_search_typos_and_unlisted(server):
         assert not (status == 200 and "note" in doc), other
     # exact names carry no note
     assert "note" not in _search(server, model=model["slug"])[1]
-    # unlisted: 404 not_listed with the JSON, which has its scores
-    hidden = next(b for b in get_json(server, "/api/v1/benchmarks.json")["benchmarks"] if not b["listed"])
-    status, doc = _search(server, benchmark=hidden["key"])
-    assert status == 404 and doc["error"] == "not_listed" and doc["not_listed"][0]["key"] == hidden["key"]
-    assert doc["not_listed"][0]["url"].startswith("https://benchgap.net/api/v1/benchmarks/")
     # one shape for a score everywhere: confidence and error_pp, null on a measured one
     _, mine = _search(server, model=models[0]["slug"])
     _, board = _search(server, benchmark=_listed(server, "benchmarks")[0]["key"])
@@ -839,7 +854,7 @@ def test_search_examples_without_the_home_benchmark():
              "source_url": "", "description": None, "n_measured": 1, "n_estimated": 0}
     other = bench | {"id": 2, "key": "bench-x/current", "label": "Bench X"}
     model = {"id": 1, "slug": "m-1", "name": "M 1", "listed": True, "provider": "p", "n_measured": 1, "n_estimated": 0}
-    data = {"benchmarks": [bench, other], "models": [model], "mappings": [],
+    data = {"benchmarks": [bench, other], "models": [model], "mappings": [], "cross_multi_mappings": [],
             "scores": [{"m": 1, "b": 1, "v": 0.5, "s": "m"}, {"m": 1, "b": 2, "v": 0.4, "s": "m"}],
             "meta": {"generated_at": "", "retrieved_at": "", "harnesses": [], "counts": {}, "home": "no-such/current", "providers": {}}}
     out = json.loads(php(

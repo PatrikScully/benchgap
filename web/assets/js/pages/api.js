@@ -43,14 +43,14 @@ const API_FIELDS = {
     ["capability", "string", "Capability group; benchmarks are only calibrated within one."],
     ["harness, source_url", "string", "Evaluation harness and the leaderboard the measured scores come from."],
     ["n_measured, n_estimated", "integer", "Number of scores of each kind."],
-    ["listed", "boolean", "Shown on the site (has estimates and enough models)."],
+    ["listed", "boolean", "Always true: the API holds the benchmarks the site lists (an estimate and at least 10 models)."],
     ["url, page", "string", "This resource in the API, and on the website."],
   ],
   Model: [
     ["slug, name", "string", "Stable identifier and display name."],
     ["provider, provider_name", "string", html`e.g. <code>openai</code> / OpenAI.`],
     ["n_measured, n_estimated", "integer", "Number of scores of each kind."],
-    ["listed", "boolean", "Shown on the site (has scores on a listed benchmark)."],
+    ["listed", "boolean", "Always true: the API holds the models the site lists (a score on a listed benchmark)."],
     ["url, page", "string", "This resource in the API, and on the website."],
   ],
   Mapping: [
@@ -241,8 +241,7 @@ export function renderApi(data, arg, signal) {
         </ul>
         <p>A name that fits several answers HTTP 300 with the matches, one that fits none 404 with the closest names, each with the URL to
         repeat the search with. A name one letter from a single listed one with the same digits (a typo: <code>claud opus</code>) is read as
-        that one, with a <code>note</code> saying so; one that fits only models or benchmarks the site does not list answers 404
-        <code>not_listed</code>, with their JSON. Examples: ${data.search.map(([what, url], i) => html`${i ? ", " : ""}<a href="${url}" target="_blank" rel="noopener">${what}</a>`)}.</p>
+        that one, with a <code>note</code> saying so. Examples: ${data.search.map(([what, url], i) => html`${i ? ", " : ""}<a href="${url}" target="_blank" rel="noopener">${what}</a>`)}.</p>
       </section>
 
       <section class="section">
@@ -278,7 +277,7 @@ export function renderApi(data, arg, signal) {
         <ul>
           <li><b>Scores are fractions</b> in [0, 1]; the site shows them as percentages. Fields ending in <code>_pp</code> (errors, harness-tax deltas) are already percentage points.</li>
           <li><b>Estimates are never inputs.</b> Every estimate is computed from the same model's <i>measured</i> scores, listed in <code>estimate.inputs</code>. The harness-tax analysis uses measured scores only and feeds no estimate.</li>
-          <li><b>Listed:</b> the API serves every benchmark version and model, the site only the listed ones (<code>listed: true</code>). The <code>counts</code> are of listed ones, so <code>benchmarks.json</code> and <code>models.json</code> hold more.</li>
+          <li><b>What the site shows:</b> the API holds the benchmarks the site lists (an estimate and at least 10 models), their scores, the models with one and the calibrations between them; <code>listed</code> is always true. The harness-tax analysis, as its page, covers every registered benchmark family.</li>
           <li><b>Identifiers:</b> benchmarks are addressed by <code>name/version</code>, models by slug and harness-tax families by <code>family_id</code>. These are stable across data updates; mapping ids are not.</li>
           <li><b>Freshness:</b> responses always reflect the current database; <code>generated_at</code> says when it was last rebuilt. Responses carry an ETag, so revalidating unchanged data is a cheap 304.</li>
           <li><b>Versioning:</b> <code>v1</code> only gains fields. Anything that would break a client goes to <code>/api/v2/</code>, with <code>v1</code> kept alongside it.</li>

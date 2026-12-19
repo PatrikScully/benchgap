@@ -393,7 +393,7 @@ def test_api_is_described_everywhere(server):
     and every object has exactly the fields its openapi schema describes."""
     spec = json.loads((WEB / "api" / "v1" / "openapi.json").read_text())
     paths = {p.lstrip("/") for p in spec["paths"]}
-    assert set(get_json(server, "/api/v1/")["endpoints"].values()) | {"index.json"} == paths
+    assert {e.split("?")[0] for e in get_json(server, "/api/v1/")["endpoints"].values()} | {"index.json"} == paths
     page = re.search(r"const API_ENDPOINTS = \[(.*?)\n\];", (WEB / "assets" / "js" / "pages" / "api.js").read_text(), re.S).group(1)
     assert set(re.findall(r'^  \["([^"]+)"', page, re.M)) == paths
 
@@ -416,6 +416,16 @@ def test_api_is_described_everywhere(server):
     assert set(mapping) == fields("Mapping")
     assert set(get_json(server, f"/api/v1/mappings/{mapping['id']}.json")["mapping"]) == fields("MappingDetail")
     assert set(get_json(server, "/api/v1/index.json")) == fields("About") | fields("Index")
+    # the search's documents, each of its kind
+    model, bench = _listed(server, "models")[0], _listed(server, "benchmarks")[0]
+    one = next(s for s in get_json(server, "/api/v1/scores.json")["scores"] if s["model"] == model["slug"])
+    assert set(_search(server, model=one["model"], benchmark=one["benchmark"])[1]) == fields("SearchScore")
+    assert set(_search(server, model=model["slug"])[1]) == fields("SearchModelScores")
+    assert set(_search(server, benchmark=bench["key"])[1]) == fields("SearchLeaderboard")
+    assert set(get_json(server, "/api/v1/")["search"]) == fields("SearchUsage")
+    assert set(_search(server, model="")[1]) == fields("SearchHelp")
+    for doc in (_search(server, model="zzqqx")[1], _search(server, model=model["name"][:1])[1]):
+        assert set(doc) <= fields("SearchMiss")
 
 
 def test_revalidation(server):
@@ -582,3 +592,195 @@ def test_markdown_pages(server):
         with pytest.raises(urllib.error.HTTPError) as e:
             get(server, path)
         assert e.value.code == 404, path
+
+
+# -- search (Api::search) ------------------------------------------------------------------------
+
+def _listed(server, kind):
+    return [x for x in get_json(server, f"/api/v1/{kind}.json")[kind] if x["listed"]]
+
+
+def _search(server, **params):
+    """A search: its HTTP status and document (300, 400 and 404 are JSON too)."""
+    try:
+        with urllib.request.urlopen(server + "/api/v1/search?" + urllib.parse.urlencode(params)) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        assert e.headers["Content-Type"].startswith("application/json")
+        return e.code, json.loads(e.read())
+
+
+def _key(name):
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def test_search_exact(server):
+    models = _listed(server, "models")
+    model = next(m for m in models if "-" in m["slug"] and not any(
+        o is not m and _key(m["slug"]) in (_key(o["slug"]), _key(o["name"])) for o in models))
+    # the slug, the name in any case, the name without its punctuation: the same model
+    for q in (model["slug"], model["name"].upper(), model["slug"].replace("-", ""), model["name"].replace("-", " ")):
+        status, doc = _search(server, model=q)
+        assert status == 200 and doc["model"]["slug"] == model["slug"], q
+        assert doc["model"]["url"] == model["url"] and doc["model"]["page"] == model["page"]
+    # an exact name wins over the longer ones containing it
+    short, long_ = next((a, b) for a in models for b in models if a is not b and _key(a["name"]) in _key(b["name"]))
+    assert _search(server, model=short["name"])[1]["model"]["slug"] == short["slug"]
+    assert _search(server, model=long_["name"])[1]["model"]["slug"] == long_["slug"]
+    # a benchmark by its name, its key or its label; a part of a name that only one has
+    benches = _listed(server, "benchmarks")
+    bench = benches[0]
+    for q in (bench["name"], bench["key"], bench["label"], bench["label"].lower().replace("-", " ")):
+        status, doc = _search(server, benchmark=q)
+        assert status == 200 and doc["benchmark"]["key"] == bench["key"], q
+    unique = next(b for b in benches if sum(_key(b["label"])[:8] in _key(o["label"]) + _key(o["key"]) for o in benches) == 1)
+    assert _search(server, benchmark=_key(unique["label"])[:8])[1]["benchmark"]["key"] == unique["key"]
+    # a Greek letter or a superscript has its plain spelling
+    assert php("echo Benchgap\\Api::searchKey('τ²-Bench results');") == "tau2benchresults"
+
+
+def test_search_ambiguous_and_missing(server):
+    models = _listed(server, "models")
+    # a part of several names: 300, with each match's search, which finds it
+    part = next(p for p in ("claude", "gpt", "gemini", "a") if sum(p in _key(m["name"]) for m in models) > 1)
+    status, doc = _search(server, model=part, benchmark=_listed(server, "benchmarks")[0]["key"])
+    assert status == 300 and doc["error"] == "ambiguous" and doc["param"] == "model" and doc["query"] == part
+    assert len(doc["matches"]) == min(doc["n_matches"], 20) > 1 and "hint" in doc
+    match = doc["matches"][0]
+    assert "benchmark=" in match["search"]   # the other parameter kept
+    # (a score, or none on that benchmark: either way of that model)
+    query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(match["search"]).query))
+    status, found = _search(server, **query)
+    assert status in (200, 404) and found.get("error") in (None, "no_score") and found["model"]["slug"] == match["slug"]
+    # no name like it: 404 with the closest ones, each with its search
+    status, doc = _search(server, model=models[0]["name"] + " zz")
+    assert status == 404 and doc["error"] == "not_found" and len(doc["did_you_mean"]) == 5
+    assert doc["did_you_mean"][0]["slug"] == models[0]["slug"] and doc["did_you_mean"][0]["search"].startswith("https://benchgap.net/api/v1/search?model=")
+    status, doc = _search(server, benchmark="zzqqxx")
+    assert status == 404 and doc["param"] == "benchmark" and all("label" in d for d in doc["did_you_mean"])
+    # no name at all, or a bad limit: 400, with how a search is made
+    for params in ({}, {"model": "  "}, {"benchmark": "x", "limit": "0"}, {"benchmark": "x", "limit": "501"}, {"benchmark": "x", "limit": "ten"}):
+        status, doc = _search(server, **params)
+        assert status == 400 and doc["usage"]["examples"] and doc["usage"]["docs"] == "https://benchgap.net/api.md", params
+    # every example finds something
+    for _, url in get_json(server, "/api/v1/")["search"]["examples"]:
+        with urllib.request.urlopen(url.replace("https://benchgap.net", server)) as r:
+            assert r.status == 200
+
+
+def test_search_single_score(server):
+    listed = {b["key"] for b in _listed(server, "benchmarks")}
+    labels = {b["key"]: b["label"] for b in get_json(server, "/api/v1/benchmarks.json")["benchmarks"]}
+    scores = [s for s in get_json(server, "/api/v1/scores.json")["scores"] if s["benchmark"] in listed]
+    for want in (next(s for s in scores if s["source"] == "measured"), next(s for s in scores if s["source"] == "estimated")):
+        status, doc = _search(server, model=want["model"], benchmark=want["benchmark"])
+        row = next(s for s in get_json(server, f"/api/v1/models/{want['model']}.json")["scores"] if s["benchmark"] == want["benchmark"])
+        e = row["estimate"]
+        assert status == 200 and doc["model"]["slug"] == want["model"] and doc["benchmark"]["key"] == want["benchmark"]
+        assert (doc["score"], doc["source"]) == (row["score"], row["source"])
+        assert doc["confidence"] == (e and e["confidence"]) and doc["error_pp"] == (e and e["error_pp"])
+        assert doc["reasons"] == (e and e["reasons"])
+        assert doc["from"] == (e and [{"benchmark": labels[i["benchmark"]], "score": i["score"]} for i in e["inputs"]])
+        assert doc["data_notice"].startswith("Measured scores: data from BenchLM.ai")
+    # a model and a benchmark that exist, with no score: 404 no_score, pointing at the model's scores
+    benches = _listed(server, "benchmarks")
+    have = {(s["model"], s["benchmark"]) for s in scores}
+    model, bench = next((m, b) for m in _listed(server, "models") for b in benches if (m["slug"], b["key"]) not in have)
+    status, doc = _search(server, model=model["slug"], benchmark=bench["key"])
+    assert status == 404 and doc["error"] == "no_score" and doc["model_scores"].endswith(f"search?model={model['slug']}")
+    # a model's scores: each listed benchmark it has one on, by label; a leaderboard: highest first, limit rows
+    status, doc = _search(server, model=want["model"])
+    assert status == 200 and doc["n_scores"] == len(doc["scores"]) == sum(s["model"] == want["model"] for s in scores)
+    assert [r["label"] for r in doc["scores"]] == sorted((r["label"] for r in doc["scores"]), key=str.lower)
+    status, doc = _search(server, benchmark=want["benchmark"], limit=2)
+    board = [s for s in get_json(server, f"/api/v1/benchmarks/{want['benchmark']}.json")["scores"]]
+    assert status == 200 and doc["limit"] == 2 and [r["rank"] for r in doc["scores"]] == [1, 2]
+    assert [r["score"] for r in doc["scores"]] == [s["score"] for s in board][:2]
+
+
+def test_search_small(server):
+    # the biggest answers stay small enough for an agent's fetch tool to keep whole
+    model = max(_listed(server, "models"), key=lambda m: m["n_measured"] + m["n_estimated"])
+    bench = max(_listed(server, "benchmarks"), key=lambda b: b["n_measured"] + b["n_estimated"])
+    for params in ({"model": model["slug"]}, {"benchmark": bench["key"]}, {"model": "a"}, {"model": "zzqqxx"}, {}):
+        _, doc = _search(server, **params)
+        assert len(json.dumps(doc, ensure_ascii=False, separators=(",", ":"))) < 20_000, params
+
+
+def test_search_shows_only_the_site(server):
+    """Only listed models and benchmarks are found, and of a score only what the site shows."""
+    models = get_json(server, "/api/v1/models.json")["models"]
+    benches = get_json(server, "/api/v1/benchmarks.json")["benchmarks"]
+    hidden_model = next(m for m in models if not m["listed"])
+    hidden_bench = next(b for b in benches if not b["listed"])
+    for params in ({"model": hidden_model["slug"]}, {"benchmark": hidden_bench["key"]}):
+        status, doc = _search(server, **params)
+        assert status in (300, 404) and doc["error"] != "no_score", params
+        names = {d.get("slug") or d.get("name") for d in doc.get("did_you_mean", []) + doc.get("matches", [])}
+        assert hidden_model["slug"] not in names and hidden_bench["name"] not in names
+    # a leaderboard lists listed models only; a model's scores, listed benchmarks only
+    listed_models = {m["slug"] for m in models if m["listed"]}
+    listed_benches = {b["name"] for b in benches if b["listed"]}
+    bench = max((b for b in benches if b["listed"]), key=lambda b: b["n_measured"])
+    _, board = _search(server, benchmark=bench["key"], limit=500)
+    assert {r["model"] for r in board["scores"]} <= listed_models
+    assert board["n_scores"] == sum(s["model"] in listed_models for s in get_json(server, f"/api/v1/benchmarks/{bench['key']}.json")["scores"])
+    model = next(m for m in models if m["listed"])
+    _, mine = _search(server, model=model["slug"])
+    assert {r["benchmark"] for r in mine["scores"]} <= listed_benches
+    # no method, mapping or curve in any of them
+    row = {"score", "source", "confidence", "error_pp"}
+    assert all(set(r) <= row | {"rank", "model", "name"} for r in board["scores"])
+    assert all(set(r) <= row | {"benchmark", "label"} for r in mine["scores"])
+    text = json.dumps([board, mine])
+    for field in ("method", "mapping_id", "curve", "equation", "inputs", "extrapolated", "kind"):
+        assert f'"{field}"' not in text, field
+
+
+def test_api_404_hints(server):
+    """An unknown API path answers JSON naming the search and the docs; a wrong model or
+    benchmark in it, the closest listed ones."""
+    model = next(m for m in _listed(server, "models") if "-" in m["slug"])
+    bench = _listed(server, "benchmarks")[0]
+    for path, field, want in [
+        ("/api/v1/nope", None, None),
+        ("/api/v1/models", None, None),
+        (f"/api/v1/models/{model['slug'].replace('-', '')}.json", "slug", model["slug"]),
+        (f"/api/v1/benchmarks/{bench['name']}.json", "key", bench["key"]),
+        (f"/api/v1/benchmarks/{bench['name']}/v99.json", "key", bench["key"]),
+    ]:
+        with pytest.raises(urllib.error.HTTPError) as err:
+            get(server, path)
+        assert err.value.code == 404 and err.value.headers["Content-Type"].startswith("application/json"), path
+        assert err.value.headers["Access-Control-Allow-Origin"] == "*"
+        doc = json.loads(err.value.read())
+        assert doc["message"] == "404 Not Found" and doc["search"].startswith("https://benchgap.net/api/v1/search?model=")
+        assert doc["docs"] == "https://benchgap.net/api.md" and doc["endpoints"]["models"] == "https://benchgap.net/api/v1/models.json"
+        if field:
+            assert doc["did_you_mean"][0][field] == want, path
+    # the data documents keep their plain 404
+    with pytest.raises(urllib.error.HTTPError) as err:
+        get(server, "/data/model/no-such-model.json")
+    assert "search" not in json.loads(err.value.read())
+
+
+def test_agent_hint_on_pages(server):
+    """Agents reading a page as text learn of the search: in every page's <main> (people see it
+    only if app.js fails), in llms.txt and on the API page."""
+    hint = "AI agents: query scores by name at <code>https://benchgap.net/api/v1/search?model={model}&amp;benchmark={benchmark}</code>"
+    model = _listed(server, "models")[0]
+    for path in ["/", "/matrix", "/api", "/method", f"/model/{model['slug']}", "/no-such-page"]:
+        try:
+            body = get(server, path)[1]
+        except urllib.error.HTTPError as e:
+            body = e.read().decode()
+        main = body[body.index('<main id="main"'):body.index("</main>")]
+        assert hint in main, path
+    _, llms = get(server, "/llms.txt")
+    assert llms.index("## Query the API") < llms.index("## Pages")
+    examples = get_json(server, "/api/v1/")["search"]["examples"]
+    assert all(f"]({url})" in llms for _, url in examples)
+    _, md = get(server, "/api.md")
+    assert "## Search" in md and all(url in md for _, url in examples) and '"source":' in md
+    # the API page's own data: the search's examples
+    assert get_json(server, "/data/api.json")["search"] == examples

@@ -99,6 +99,13 @@ final class Pages
         $md = self::markdownUrl(...);
         $lines = [
             '# benchgap', '', '> ' . self::ABOUT, '', $this->facts(), '',
+            '## Query the API', '',
+            "Look up a score by name, with no slug or key: $site/api/v1/search?model={model}&benchmark={benchmark}. "
+                . 'Names are matched loosely (gpt 5, GPT-5 and gpt5 are the same); a model alone gives its scores, a benchmark alone its leaderboard. '
+                . "The answers are small JSON documents; a name that fits several, or none, answers with the names to try. Examples ([more]($site/api.md)):",
+            '',
+            ...array_map(fn ($e) => "- [{$e[0]}]({$e[1]})", $this->api->searchExamples()),
+            '',
             'Every page of the site is also Markdown, at its URL with .md appended (' . $md("$site/") . ' for the home page), '
                 . 'as linked below; a model\'s page is ' . $md("$site/model/{slug}") . ", its slug from the [model list]($site/api/v1/models.json).",
             '', '## Pages', '',
@@ -613,7 +620,27 @@ final class Pages
                 . "with each estimate's confidence level and error. Free, no key, readable from any origin. The site's views made from "
                 . 'these scores (model compare, the multivariate and cross-domain fits) are not part of v1.</p>'
                 . "<p>Base URL: <code>$base</code></p>")
-            . '<ul>' . implode('', $endpoints) . '</ul>');
+            . '<ul>' . implode('', $endpoints) . '</ul>'
+            . $this->searchSection());
+    }
+
+    /** the API page's search section: what it takes, examples, and the first example's response */
+    private function searchSection(): string
+    {
+        $examples = $this->api->searchExamples();
+        parse_str((string) parse_url($examples[0][1], PHP_URL_QUERY), $query);
+        $sample = json_encode($this->api->search($query)[1], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+        return '<section class="section"><h2 class="h2">Search</h2>'
+            . '<p>Find a model or a benchmark by name, with no slug or key: <code>' . Api::SITE_URL . '/api/v1/search?model={model}&amp;benchmark={benchmark}&amp;limit={limit}</code>. '
+            . 'Names are matched loosely: case, spaces and punctuation do not count (<code>gpt 5</code>, <code>GPT-5</code> and <code>gpt5</code> are the same), '
+            . 'an exact name wins over longer ones that contain it, and a benchmark without a version is its current one. '
+            . 'Only what the site shows is searched: listed models and benchmarks, and of a score, its source, confidence, error and, for an estimate, why its confidence is not high and the measured scores it came from.</p>'
+            . '<ul><li><b>model and benchmark</b>: the one score</li><li><b>model</b>: the model and its score on every benchmark it has one on</li>'
+            . '<li><b>benchmark</b>: its leaderboard, the top <code>limit</code> (' . Api::SEARCH_LIMIT . ' unless given, at most ' . Api::SEARCH_MAX . ')</li></ul>'
+            . '<p>A name that fits several answers HTTP 300 with the matches, one that fits none 404 with the closest names, each with the URL to repeat the search with.</p>'
+            . '<h3 class="h3">Examples</h3><ul>'
+            . implode('', array_map(fn ($e) => '<li>' . self::esc(ucfirst($e[0])) . ': <a href="' . self::esc($e[1]) . '">' . self::esc($e[1]) . '</a></li>', $examples))
+            . '</ul><h3 class="h3">The first example\'s response</h3><pre>' . self::esc($sample) . '</pre></section>';
     }
 
     /** the 404 page (as renderNotFound, assets/js/ui.js) */
@@ -812,8 +839,13 @@ final class Pages
 
     private function result(string $title, string $description, ?string $canonical, string $body): array
     {
-        return ['title' => $title, 'description' => $description, 'canonical' => $canonical, 'main' => "<div class=\"page\">$body</div>"];
+        return ['title' => $title, 'description' => $description, 'canonical' => $canonical, 'main' => "<div class=\"page\">$body" . self::AGENT_HINT . '</div>'];
     }
+
+    // for AI agents reading a page as text: app.js replaces <main> with the page it renders, so people
+    // see it only when that fails (.booting in style.css)
+    private const AGENT_HINT = '<p class="agent-hint">AI agents: query scores by name at <code>' . Api::SITE_URL
+        . '/api/v1/search?model={model}&amp;benchmark={benchmark}</code> (examples: <a href="/api.md">' . Api::SITE_URL . '/api.md</a>).</p>';
 
     private function header(string $eyebrow, string $h1, string $html): string
     {

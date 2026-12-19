@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "benchgap API",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "summary": "LLM benchmark scores, measured and estimated, as JSON.",
     "description": "Read-only API over the benchgap score database. Every resource is regenerated whenever the data is rebuilt and revalidated with an ETag; there is no authentication, no rate limit beyond the host's, and CORS is open. Scores are fractions in [0, 1]. Each score is either `measured` (taken from a public leaderboard) or `estimated` (predicted from the same model's measured scores: one calibrated benchmark, or several combined by a multivariate fit), and every estimate carries its cross-validated error and a confidence level.",
     "contact": {
@@ -43,6 +43,98 @@
           },
           "404": {
             "description": "No such resource"
+          }
+        }
+      }
+    },
+    "/search": {
+      "get": {
+        "summary": "Search by name",
+        "description": "A model, a benchmark or both, found by a loose name: case, spaces and punctuation do not count (gpt 5, GPT-5 and gpt5 are the same). An exact slug, key or name wins; then a name equal to the query; then the names that contain it. Only listed models and benchmarks, and of a score only what the site shows. model and benchmark: the one score; model: its scores; benchmark: its leaderboard.",
+        "parameters": [
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "description": "A model's name or slug, loosely matched.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "gpt 5"
+          },
+          {
+            "name": "benchmark",
+            "in": "query",
+            "required": false,
+            "description": "A benchmark's name or label, loosely matched; without a version, its current one.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "swe bench verified"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Rows of a leaderboard.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SearchScore"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SearchModelScores"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SearchLeaderboard"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "300": {
+            "description": "The name fits several",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchMiss"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No name given, or a bad limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchHelp"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The name fits none, or the model has no score on the benchmark",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchMiss"
+                }
+              }
+            }
           }
         }
       }
@@ -1491,6 +1583,437 @@
                 }
               }
             }
+          },
+          "search": {
+            "$ref": "#/components/schemas/SearchUsage"
+          }
+        }
+      },
+      "SearchUsage": {
+        "type": "object",
+        "description": "How a search is made: its URL template, parameters, three examples that find something in this build, and the docs.",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "URL template.",
+            "format": "uri"
+          },
+          "params": {
+            "type": "object",
+            "description": "What each parameter takes.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "examples": {
+            "type": "array",
+            "description": "[what it finds, URL] pairs.",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "docs": {
+            "type": "string",
+            "format": "uri"
+          }
+        }
+      },
+      "SearchModel": {
+        "type": "object",
+        "description": "A model a search found.",
+        "required": [
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider_name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "The model in the API.",
+            "format": "uri"
+          },
+          "page": {
+            "type": "string",
+            "description": "The model on the website.",
+            "format": "uri"
+          }
+        }
+      },
+      "SearchBenchmark": {
+        "type": "object",
+        "description": "A benchmark a search found.",
+        "required": [
+          "key",
+          "label"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Benchmark key, name/version."
+          },
+          "label": {
+            "type": "string"
+          },
+          "capability": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "page": {
+            "type": "string",
+            "format": "uri"
+          }
+        }
+      },
+      "SearchScore": {
+        "type": "object",
+        "description": "One score as the site's hover card shows it.",
+        "required": [
+          "model",
+          "benchmark",
+          "score",
+          "source",
+          "confidence",
+          "error_pp",
+          "reasons",
+          "from"
+        ],
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/SearchModel"
+          },
+          "benchmark": {
+            "$ref": "#/components/schemas/SearchBenchmark"
+          },
+          "score": {
+            "type": "number",
+            "description": "Fraction in [0, 1]."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "measured",
+              "estimated"
+            ]
+          },
+          "confidence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              null
+            ],
+            "description": "Estimates only (null on a measured score in the one-score answer; absent in rows)."
+          },
+          "error_pp": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Cross-validated error, percentage points (the ± on the site). Estimates only."
+          },
+          "reasons": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Why an estimate's confidence is not high; empty when it is. Null on a measured score."
+          },
+          "from": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "The measured scores an estimate was computed from. Null on a measured score.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "benchmark": {
+                  "type": "string",
+                  "description": "Its label."
+                },
+                "score": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "data_retrieved_at": {
+            "type": "string"
+          },
+          "data_notice": {
+            "type": "string"
+          }
+        }
+      },
+      "SearchModelScores": {
+        "type": "object",
+        "description": "A model and its score on every listed benchmark it has one on, by label.",
+        "required": [
+          "model",
+          "n_scores",
+          "scores"
+        ],
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/SearchModel"
+          },
+          "n_scores": {
+            "type": "integer"
+          },
+          "scores": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "benchmark",
+                "label",
+                "score",
+                "source"
+              ],
+              "properties": {
+                "benchmark": {
+                  "type": "string",
+                  "description": "The benchmark's search name: give it as benchmark= for this one score."
+                },
+                "label": {
+                  "type": "string"
+                },
+                "score": {
+                  "type": "number",
+                  "description": "Fraction in [0, 1]."
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "measured",
+                    "estimated"
+                  ]
+                },
+                "confidence": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "high",
+                    "medium",
+                    "low",
+                    null
+                  ],
+                  "description": "Estimates only (null on a measured score in the one-score answer; absent in rows)."
+                },
+                "error_pp": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Cross-validated error, percentage points (the ± on the site). Estimates only."
+                }
+              }
+            }
+          },
+          "hint": {
+            "type": "string"
+          },
+          "data_retrieved_at": {
+            "type": "string"
+          },
+          "data_notice": {
+            "type": "string"
+          }
+        }
+      },
+      "SearchLeaderboard": {
+        "type": "object",
+        "description": "A benchmark and its top scores among listed models, highest first.",
+        "required": [
+          "benchmark",
+          "n_scores",
+          "limit",
+          "scores"
+        ],
+        "properties": {
+          "benchmark": {
+            "$ref": "#/components/schemas/SearchBenchmark"
+          },
+          "n_scores": {
+            "type": "integer",
+            "description": "All its scores of listed models."
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "scores": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "rank",
+                "model",
+                "name",
+                "score",
+                "source"
+              ],
+              "properties": {
+                "rank": {
+                  "type": "integer"
+                },
+                "model": {
+                  "type": "string",
+                  "description": "Model slug: give it as model= for this one score."
+                },
+                "name": {
+                  "type": "string"
+                },
+                "score": {
+                  "type": "number",
+                  "description": "Fraction in [0, 1]."
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "measured",
+                    "estimated"
+                  ]
+                },
+                "confidence": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "high",
+                    "medium",
+                    "low",
+                    null
+                  ],
+                  "description": "Estimates only (null on a measured score in the one-score answer; absent in rows)."
+                },
+                "error_pp": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Cross-validated error, percentage points (the ± on the site). Estimates only."
+                }
+              }
+            }
+          },
+          "hint": {
+            "type": "string"
+          },
+          "data_retrieved_at": {
+            "type": "string"
+          },
+          "data_notice": {
+            "type": "string"
+          }
+        }
+      },
+      "SearchMiss": {
+        "type": "object",
+        "description": "A name that fits several (300, matches) or none (404, did_you_mean), or a model with no score on the benchmark (404, no_score).",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "ambiguous",
+              "not_found",
+              "no_score"
+            ]
+          },
+          "param": {
+            "type": "string",
+            "enum": [
+              "model",
+              "benchmark"
+            ]
+          },
+          "query": {
+            "type": "string"
+          },
+          "n_matches": {
+            "type": "integer"
+          },
+          "matches": {
+            "type": "array",
+            "description": "The names that fit (the first 20), each with the URL that repeats the search with it.",
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "did_you_mean": {
+            "type": "array",
+            "description": "The 5 closest names, each with the URL that repeats the search with it.",
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "model": {
+            "$ref": "#/components/schemas/SearchModel"
+          },
+          "benchmark": {
+            "$ref": "#/components/schemas/SearchBenchmark"
+          },
+          "model_scores": {
+            "type": "string",
+            "format": "uri"
+          },
+          "hint": {
+            "type": "string"
+          }
+        }
+      },
+      "SearchHelp": {
+        "type": "object",
+        "description": "A search with no name or a bad limit.",
+        "required": [
+          "error",
+          "usage"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "missing_query",
+              "bad_limit"
+            ]
+          },
+          "hint": {
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/SearchUsage"
           }
         }
       }

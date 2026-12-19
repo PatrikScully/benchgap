@@ -65,10 +65,12 @@ final class Api
     {
         return $this->about + [
             'documentation' => self::SITE_URL . '/api',
+            'search' => $this->searchUsage(),
             'openapi' => self::URL . '/openapi.json',
             'source_code' => self::REPO_URL,
             'data_notice' => self::DATA_NOTICE,
             'endpoints' => [
+                'search' => 'search?model={model}&benchmark={benchmark}&limit={limit}',
                 'benchmarks' => 'benchmarks.json',
                 'benchmark' => 'benchmarks/{name}/{version}.json',
                 'models' => 'models.json',
@@ -347,6 +349,276 @@ final class Api
         }
         rewind($out);
         return stream_get_contents($out);
+    }
+
+    // -- search --------------------------------------------------------------------
+    //
+    // GET search?model=…&benchmark=…&limit=…: a model and a benchmark found by a loose name,
+    // for clients (AI agents above all) that have neither the slug nor the key. It answers only
+    // what the site shows: listed models and benchmarks, and of a score what its hover card
+    // shows. Its documents are small (a few to a few tens of KB), where the lists are megabytes.
+
+    public const SEARCH_LIMIT = 50;
+    public const SEARCH_MAX = 500;
+    private const SEARCH_SHOWN = 20;      // matches listed with an ambiguous query
+    private const SEARCH_SUGGESTED = 5;   // closest names suggested for a query matching nothing
+    // characters of the labels that have a plain spelling (τ²-bench is tau2-bench)
+    private const SEARCH_SPELLING = ['τ' => 'tau', '¹' => '1', '²' => '2', '³' => '3', 'α' => 'alpha', 'β' => 'beta', 'μ' => 'mu'];
+
+    // the listed models and benchmarks as search candidates, by kind (searchCandidates())
+    private array $candidates = [];
+
+    /**
+     * A search (its query parameters): the status to answer with and the document.
+     * model alone: the model and its scores; benchmark alone: its leaderboard (the top limit);
+     * both: the one score. 300 for a name that fits several, 404 for one that fits none.
+     */
+    public function search(array $query): array
+    {
+        $param = fn (string $p): string => is_string($query[$p] ?? null) ? trim($query[$p]) : '';
+        [$model, $bench] = [$param('model'), $param('benchmark')];
+        if ($model === '' && $bench === '') {
+            return [400, $this->searchHelp('missing_query', 'Give a model, a benchmark or both.')];
+        }
+        $limit = $param('limit') === '' ? self::SEARCH_LIMIT
+            : filter_var($param('limit'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => self::SEARCH_MAX]]);
+        if ($limit === false) {
+            return [400, $this->searchHelp('bad_limit', 'limit is a whole number from 1 to ' . self::SEARCH_MAX . '.')];
+        }
+        $found = ['model' => null, 'benchmark' => null];
+        foreach (['model' => $model, 'benchmark' => $bench] as $kind => $q) {
+            if ($q === '') {
+                continue;
+            }
+            [$how, $hits] = $this->match($kind, $q);
+            if ($how !== 'one') {
+                return $this->searchMiss($kind, $q, $how, $hits, $query);
+            }
+            $found[$kind] = $hits[0];
+        }
+        [$m, $b] = [$found['model'], $found['benchmark']];
+        $about = ['data_retrieved_at' => $this->about['data_retrieved_at'], 'data_notice' => self::DATA_NOTICE];
+        if ($m !== null && $b !== null) {
+            $s = $this->scoreOf($m['id'], $b['id']);
+            if ($s === null) {
+                return [404, [
+                    'error' => 'no_score',
+                    'model' => $this->modelRef($m),
+                    'benchmark' => $this->benchRef($b),
+                    'hint' => "{$m['name']} has no score on {$b['label']}, measured or estimated. "
+                        . 'Search the model alone for the benchmarks it has one on.',
+                    'model_scores' => $this->searchUrl(['model' => $m['slug']]),
+                ]];
+            }
+            return [200, ['model' => $this->modelRef($m), 'benchmark' => $this->benchRef($b)] + $this->searchScore($s, true) + $about];
+        }
+        if ($m !== null) {
+            $listed = array_filter($this->scoresBy['model'][$m['id']] ?? [], fn ($s) => $this->bench[$s['b']]['listed']);
+            $rows = array_map(fn ($s) => ['benchmark' => $this->searchName($this->bench[$s['b']]), 'label' => $this->bench[$s['b']]['label']]
+                + $this->searchScore($s), $listed);
+            usort($rows, fn ($x, $y) => strcasecmp($x['label'], $y['label']));
+            return [200, ['model' => $this->modelRef($m), 'n_scores' => count($rows), 'scores' => $rows,
+                'hint' => 'Add &benchmark= (a row\'s benchmark) for one score, with an estimate\'s reasons and the measured scores it came from.'] + $about];
+        }
+        // highest first (Snapshot)
+        $listed = array_values(array_filter($this->scoresBy['benchmark'][$b['id']] ?? [], fn ($s) => $this->model[$s['m']]['listed']));
+        $rows = [];
+        foreach (array_slice($listed, 0, $limit) as $i => $s) {
+            $rows[] = ['rank' => $i + 1, 'model' => $this->model[$s['m']]['slug'], 'name' => $this->model[$s['m']]['name']] + $this->searchScore($s);
+        }
+        return [200, ['benchmark' => $this->benchRef($b), 'n_scores' => count($listed), 'limit' => $limit, 'scores' => $rows,
+            'hint' => 'Add &model= (a row\'s model) for one score, with an estimate\'s reasons and the measured scores it came from.'] + $about];
+    }
+
+    /**
+     * The listed models or benchmarks ($kind) a query names, as [how, the snapshot rows]: 'one' and
+     * that one, 'many' and those (a part of them), 'none' and the closest names. A slug, key or
+     * benchmark name given exactly wins; then a name equal to the query once both are reduced to
+     * lowercase letters and digits (gpt5 is GPT-5), then the names that contain it.
+     */
+    public function match(string $kind, string $query): array
+    {
+        $candidates = $this->searchCandidates($kind);
+        $raw = strtolower(trim($query));
+        $q = self::searchKey($query);
+        $tiers = [
+            fn ($c) => in_array($raw, $c['raw'], true),
+            fn ($c) => $q !== '' && in_array($q, $c['keys'], true),
+            fn ($c) => $q !== '' && array_filter($c['keys'], fn ($k) => str_contains($k, $q)),
+        ];
+        foreach ($tiers as $fits) {
+            $hits = self::currentOnly(array_values(array_filter($candidates, $fits)));
+            if ($hits) {
+                return [count($hits) === 1 ? 'one' : 'many', array_column($hits, 'row')];
+            }
+        }
+        // none: the closest by edit distance, of the query to any of a candidate's names
+        $distance = [];
+        foreach ($candidates as $i => $c) {
+            $distance[$i] = min(array_map(fn ($k) => levenshtein($q, $k), $c['keys']));
+        }
+        asort($distance);
+        return ['none', array_map(fn ($i) => $candidates[$i]['row'], array_slice(array_keys($distance), 0, self::SEARCH_SUGGESTED))];
+    }
+
+    /** A search's 300 or 404: the query, and the matches or the closest names, each with its search URL. */
+    private function searchMiss(string $kind, string $q, string $how, array $hits, array $query): array
+    {
+        $entry = fn (array $row): array => ($kind === 'model'
+            ? ['slug' => $row['slug'], 'name' => $row['name']]
+            : ['name' => $this->searchName($row), 'label' => $row['label']])
+            + ['search' => $this->searchUrl([$kind => $kind === 'model' ? $row['slug'] : $this->searchName($row)] + $query)];
+        $doc = ['error' => $how === 'many' ? 'ambiguous' : 'not_found', 'param' => $kind, 'query' => $q];
+        if ($how === 'many') {
+            $doc += ['n_matches' => count($hits), 'matches' => array_map($entry, array_slice($hits, 0, self::SEARCH_SHOWN)),
+                'hint' => 'Repeat the request with one of the matches (its search URL)'
+                    . (count($hits) > self::SEARCH_SHOWN ? ', or a longer name: these are the first ' . self::SEARCH_SHOWN : '') . '.'];
+        } else {
+            $doc += ['did_you_mean' => array_map($entry, $hits),
+                'hint' => "No listed {$kind} has that name. Repeat the request with one of these, or see "
+                    . self::URL . ($kind === 'model' ? '/models.json' : '/benchmarks.json') . ' (only those with listed: true are on the site).'];
+        }
+        return [$how === 'many' ? 300 : 404, $doc];
+    }
+
+    /** A 400's document: what went wrong, and how a search is made. */
+    private function searchHelp(string $error, string $hint): array
+    {
+        return ['error' => $error, 'hint' => $hint, 'usage' => $this->searchUsage()];
+    }
+
+    /** How a search is made, with examples (for the 400s and the API's 404s). */
+    public function searchUsage(): array
+    {
+        return [
+            'search' => self::URL . '/search?model={model}&benchmark={benchmark}&limit={limit}',
+            'params' => [
+                'model' => 'a model\'s name or slug, loosely matched (gpt 5, GPT-5 and gpt5 are the same)',
+                'benchmark' => 'a benchmark\'s name or label, loosely matched (swe bench verified, GPQA Diamond)',
+                'limit' => 'how many rows a leaderboard returns: ' . self::SEARCH_LIMIT . ' unless given, at most ' . self::SEARCH_MAX,
+            ],
+            'examples' => $this->searchExamples(),
+            'docs' => self::SITE_URL . '/api.md',
+        ];
+    }
+
+    /**
+     * Three searches that find something in this build: one score (the home leaderboard's best
+     * measured one), a model's scores, a leaderboard. As [what it does, URL].
+     */
+    public function searchExamples(): array
+    {
+        $b = $this->benchByKey[$this->home()];
+        $top = array_values(array_filter($this->scoresBy['benchmark'][$b['id']] ?? [],
+            fn ($s) => $s['s'] === 'm' && $this->model[$s['m']]['listed']))[0] ?? null;
+        $m = $top === null ? array_values(array_filter($this->data['models'], fn ($m) => $m['listed']))[0] : $this->model[$top['m']];
+        $loose = fn (string $label) => strtolower(trim(preg_replace('/[^A-Za-z0-9.]+/', ' ', $label)));   // as a person would type it
+        return [
+            ["{$m['name']}'s score on {$b['label']}", $this->searchUrl(['model' => $loose($m['name']), 'benchmark' => $loose($b['label'])])],
+            ["{$m['name']}'s scores on every benchmark", $this->searchUrl(['model' => $loose($m['name'])])],
+            ["the top 10 on {$b['label']}", $this->searchUrl(['benchmark' => $loose($b['label']), 'limit' => 10])],
+        ];
+    }
+
+    /** a search's URL; its parameters in a fixed order, only model, benchmark and limit */
+    private function searchUrl(array $params): string
+    {
+        $params = array_filter(array_merge(['model' => null, 'benchmark' => null, 'limit' => null],
+            array_intersect_key($params, array_flip(['model', 'benchmark', 'limit']))), fn ($v) => is_scalar($v) && $v !== '');
+        return self::URL . '/search?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986);
+    }
+
+    /** the name a search finds a benchmark by exactly: its name, with the version if it is not the current one */
+    private function searchName(array $b): string
+    {
+        [$name, $version] = explode('/', $b['key'], 2);
+        return $version === 'current' ? $name : $b['key'];
+    }
+
+    /** a score as a search shows it: as on the site, an estimate with its confidence and error; $full: its hover card's reasons and inputs too */
+    private function searchScore(array $s, bool $full = false): array
+    {
+        $out = ['score' => $s['v'], 'source' => $s['s'] === 'm' ? 'measured' : 'estimated'];
+        if ($s['s'] === 'e' || $full) {
+            $e = $s['s'] === 'e';
+            $out += ['confidence' => $e ? $s['tier'] : null, 'error_pp' => $e ? self::pp($s['sd']) : null];
+        }
+        if ($full) {
+            $out += [
+                'reasons' => $s['s'] === 'e' ? $s['why'] : null,
+                'from' => $s['s'] === 'e' ? array_map(fn ($f) => [
+                    'benchmark' => $this->bench[$f['b']]['label'],
+                    'score' => $f['v'],
+                ], $s['via']['from']) : null,
+            ];
+        }
+        return $out;
+    }
+
+    private function scoreOf(int $model, int $bench): ?array
+    {
+        foreach ($this->scoresBy['model'][$model] ?? [] as $s) {
+            if ($s['b'] === $bench) {
+                return $s;
+            }
+        }
+        return null;
+    }
+
+    private function modelRef(array $m): array
+    {
+        return ['slug' => $m['slug'], 'name' => $m['name'], 'provider_name' => $this->data['meta']['providers'][$m['provider']] ?? $m['provider'],
+            'url' => self::URL . "/models/{$m['slug']}.json", 'page' => self::SITE_URL . '/model/' . rawurlencode($m['slug'])];
+    }
+
+    private function benchRef(array $b): array
+    {
+        return ['key' => $b['key'], 'label' => $b['label'], 'capability' => $b['capability'],
+            'url' => self::URL . '/benchmarks/' . self::keyPath($b['key']) . '.json', 'page' => self::SITE_URL . '/b/' . self::keyPath($b['key'])];
+    }
+
+    /**
+     * The listed models or benchmarks, each as its row, the names a search may give exactly (raw:
+     * lowercased) and its names reduced to search keys (keys).
+     */
+    private function searchCandidates(string $kind): array
+    {
+        return $this->candidates[$kind] ??= array_values(array_map(
+            fn ($row) => $kind === 'model'
+                ? ['row' => $row, 'raw' => [strtolower($row['slug'])], 'keys' => self::searchKeys([$row['slug'], $row['name']])]
+                : ['row' => $row, 'raw' => array_map('strtolower', [$row['key'], explode('/', $row['key'], 2)[0]]),
+                    'keys' => self::searchKeys([explode('/', $row['key'], 2)[0], $row['key'], $row['label']])],
+            array_filter($kind === 'model' ? $this->data['models'] : $this->data['benchmarks'], fn ($row) => $row['listed'])
+        ));
+    }
+
+    private static function searchKeys(array $names): array
+    {
+        return array_values(array_unique(array_filter(array_map(self::searchKey(...), $names))));
+    }
+
+    /** a name as a search compares it: lowercase letters and digits only */
+    public static function searchKey(string $name): string
+    {
+        return preg_replace('/[^a-z0-9]+/', '', strtr(strtolower($name), self::SEARCH_SPELLING));
+    }
+
+    /** of several benchmarks with the same name, the current version only (a query without a version means it) */
+    private static function currentOnly(array $hits): array
+    {
+        $byName = [];
+        foreach ($hits as $c) {
+            if (isset($c['row']['key'])) {
+                $byName[explode('/', $c['row']['key'], 2)[0]][] = $c['row']['key'];
+            }
+        }
+        return array_values(array_filter($hits, function ($c) use ($byName) {
+            if (!isset($c['row']['key'])) {
+                return true;
+            }
+            [$name, $version] = explode('/', $c['row']['key'], 2);
+            return $version === 'current' || !in_array("$name/current", $byName[$name], true);
+        }));
     }
 
     // -- objects -------------------------------------------------------------------

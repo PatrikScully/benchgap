@@ -5,6 +5,7 @@ import { pageHead, codeBox, copyButton, seg } from "../ui.js";
 
 const API_BASE = new URL("/api/v1/", location.origin).href;
 const API_ENDPOINTS = [
+  ["search", "A model, a benchmark or both found by a loose name (model=, benchmark=, limit=): one score, a model's scores or a leaderboard. Small documents, made for AI agents."],
   ["index.json", "Entry point: build metadata, endpoint templates, confidence thresholds, capabilities."],
   ["benchmarks.json", "All benchmark versions."],
   ["benchmarks/{name}/{version}.json", "One benchmark with all its scores, highest first."],
@@ -163,8 +164,10 @@ export function renderApi(data, arg, signal) {
     "models/{slug}.json": [["", ix.listedModels.map((m) => [m.slug, m.name])]],
     "mappings/{id}.json": capGroups(data.mappings, (m) => capOf(m.from), (m) => [String(m.id), `${benchLabel(m.from)} → ${benchLabel(m.to)} (±${pct(m.loo)} pp)`]),
     "harness-tax/{family_id}.json": capGroups(data.families, (f) => f.capability, (f) => [f.family_id, f.label]),
+    // the search's examples, as their query strings
+    search: [["", data.search.map(([what, url]) => [new URL(url).search, what])]],
   };
-  const tryPath = (ep, item) => (tryItems[ep] && item ? ep.replace(/\{.*\}/, item) : ep);
+  const tryPath = (ep, item) => (tryItems[ep] && item ? (ep.includes("{") ? ep.replace(/\{.*\}/, item) : ep + item) : ep);
   // an endpoint's first pick: ix.home if it is among its items, else the first; a build may have none of some (harness-tax families)
   const firstItem = (ep) => {
     const values = (tryItems[ep] || []).flatMap(([, opts]) => opts.map(([v]) => v));
@@ -193,7 +196,8 @@ export function renderApi(data, arg, signal) {
       if (signal.aborted) return;
       const ms = Math.round(performance.now() - t0);
       st.status = `${res.status} ${res.statusText || ""} · ${(text.length / 1024).toFixed(1)} KB · ${ms} ms`;
-      st.out = res.ok && sent.endsWith(".json") ? JSON.stringify(JSON.parse(text), null, 2) : text;
+      // JSON pretty-printed (a search's 300 and 404 are JSON too)
+      st.out = (res.headers.get("Content-Type") || "").startsWith("application/json") ? JSON.stringify(JSON.parse(text), null, 2) : text;
     } catch (err) {
       if (signal.aborted) return;
       st.status = "request failed";
@@ -223,7 +227,23 @@ export function renderApi(data, arg, signal) {
         ${guard([st.lang], () => codeBox("api-sample", "", highlight(samples[st.lang], SAMPLE_LANG[st.lang])))}
       </section>
 
-      ${guard([], () => html`<section class="section">
+      ${guard([], () => html`<section class="section prose">
+        <h2>Search</h2>
+        <p>Find a model or a benchmark by name, with no slug or key: <code>search?model={model}&benchmark={benchmark}&limit={limit}</code>.
+        Names are matched loosely: case, spaces and punctuation do not count (<code>gpt 5</code>, <code>GPT-5</code> and <code>gpt5</code> are the same),
+        an exact name wins over longer ones that contain it, and a benchmark without a version is its current one. Only what the site shows
+        is searched: listed models and benchmarks, and of a score, its source, confidence, error and, for an estimate, why its confidence is
+        not high and the measured scores it came from.</p>
+        <ul>
+          <li><b>model and benchmark</b>: the one score</li>
+          <li><b>model</b>: the model and its score on every benchmark it has one on</li>
+          <li><b>benchmark</b>: its leaderboard, the top <code>limit</code> (50 unless given, at most 500)</li>
+        </ul>
+        <p>A name that fits several answers HTTP 300 with the matches, one that fits none 404 with the closest names, each with the URL to
+        repeat the search with. Examples: ${data.search.map(([what, url], i) => html`${i ? ", " : ""}<a href="${url}" target="_blank" rel="noopener">${what}</a>`)}.</p>
+      </section>
+
+      <section class="section">
         <h2 class="h2">Endpoints</h2>
         <p class="muted">All paths are relative to the base URL. Every JSON document except <code>openapi.json</code> also carries
         <code>api_version</code>, <code>generated_at</code>, <code>data_retrieved_at</code>, <code>harnesses</code> and <code>counts</code>.</p>

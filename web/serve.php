@@ -115,7 +115,8 @@ function snapshot(): array
 function cached(Request $request, Handler $handler): Response
 {
     $path = $request->getUri()->getPath();
-    if ($request->getMethod() !== 'GET' || str_starts_with($path, '/data/score/')) {
+    // nor a search, which its query makes
+    if ($request->getMethod() !== 'GET' || str_starts_with($path, '/data/score/') || $path === '/api/v1/search') {
         return $handler->handle($request);
     }
     $file = cacheFile(sha1($path) . '.response');
@@ -180,6 +181,29 @@ function json(array $document): string
         $json .= ']';
     }
     return $json . '}';
+}
+
+// an unknown API path: what there is instead (the endpoints, the search) and, for a model or a
+// benchmark the path names, the closest listed ones
+function apiNotFound(Request $request): array
+{
+    $path = rawurldecode(substr($request->getUri()->getPath(), strlen('/api/v1/')));
+    $doc = [
+        'message' => '404 Not Found',
+        'error' => 'not_found',
+        'path' => '/api/v1/' . $path,
+        'hint' => 'Find a model or a benchmark by name with search; the endpoints take exact slugs and keys.',
+    ];
+    if (preg_match('#^(models|benchmarks)/([^/]+?)(?:\.json)?(?:/|$)#', $path, $m) && trim($m[2]) !== '') {
+        $kind = $m[1] === 'models' ? 'model' : 'benchmark';
+        [, $hits] = api()->match($kind, $m[2]);
+        $doc['did_you_mean'] = array_map(fn ($row) => $kind === 'model'
+            ? ['slug' => $row['slug'], 'name' => $row['name'], 'url' => Api::SITE_URL . "/api/v1/models/{$row['slug']}.json"]
+            : ['key' => $row['key'], 'label' => $row['label'], 'url' => Api::SITE_URL . '/api/v1/benchmarks/' . Api::keyPath($row['key']) . '.json'],
+            array_slice($hits, 0, 5));
+    }
+    $endpoints = array_map(fn ($e) => Api::SITE_URL . "/api/v1/$e", api()->index()['endpoints']);
+    return $doc + api()->searchUsage() + ['endpoints' => $endpoints];
 }
 
 // the whole snapshot, its mappings with their curves and points
@@ -282,6 +306,11 @@ $errors = $app->addErrorMiddleware(false, true, true);
 $errors->getDefaultErrorHandler()->forceContentType('application/json');
 // a missing page is the site's 404 page (noindex); the API and the data answer JSON
 $errors->setErrorHandler(HttpNotFoundException::class, function (Request $request, Throwable $error) use ($app, $errors): Response {
+    if (preg_match('#^/api/v1/#', $request->getUri()->getPath())) {
+        $response = $app->getResponseFactory()->createResponse(404);
+        $response->getBody()->write(json(apiNotFound($request)));
+        return $response->withHeader('Content-Type', 'application/json; charset=utf-8')->withHeader('Access-Control-Allow-Origin', '*');
+    }
     if (preg_match('#^/(api/v1|data)(/|$)#', $request->getUri()->getPath())) {
         return $errors->getDefaultErrorHandler()($request, $error, false, false, false);
     }
@@ -306,7 +335,8 @@ $app->group('/data', function (RouteCollectorProxy $data) {
     $data->get('/multivariate.json', fn (Request $rq, Response $rs) => send($rs, site()->multivariate()));
     $data->get('/compare.json', fn (Request $rq, Response $rs) => send($rs, site()->compare()));
     $data->get('/harness-tax.json', fn (Request $rq, Response $rs) => send($rs, site()->harnessTax()));
-    $data->get('/api.json', fn (Request $rq, Response $rs) => send($rs, site()->api()));
+    // and the search's examples (Api::searchExamples)
+    $data->get('/api.json', fn (Request $rq, Response $rs) => send($rs, site()->api() + ['search' => api()->searchExamples()]));
     $data->get('/calibration/{fn}/{fv}/to/{tn}/{tv}.json', fn (Request $rq, Response $rs, array $a) =>
         send($rs, found(site()->mapping(mappingId($a) ?? 0), $rq)));
 });
@@ -343,6 +373,11 @@ $app->get('/api', fn (Request $rq, Response $rs) => page($rq, $rs, fn (Pages $p)
 
 $app->group('/api/v1', function (RouteCollectorProxy $v1) {
     $v1->get('[/[index.json]]', fn (Request $rq, Response $rs) => send($rs, api()->index()));
+    // a model or a benchmark by a loose name (Api::search): 200, or 300 / 404 with the names to try, or 400
+    $v1->get('/search', function (Request $rq, Response $rs) {
+        [$status, $document] = api()->search($rq->getQueryParams());
+        return send($rs, $document)->withStatus($status);
+    });
     $v1->get('/benchmarks.json', fn (Request $rq, Response $rs) => send($rs, api()->benchmarks()));
     $v1->get('/benchmarks/{name}/{version}.json', fn (Request $rq, Response $rs, array $a) =>
         send($rs, found(api()->benchmark("{$a['name']}/{$a['version']}"), $rq)));

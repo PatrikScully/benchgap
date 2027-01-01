@@ -14,8 +14,8 @@ agreeing on which harness scores higher) is a harness tax; a pair with only a
 spread of deltas is noise. The metrics (share over thresholds, Kendall tau-b,
 rank flips, a sign test against p = 0.5, directionality) separate the two.
 
-The registry names benchmarks by BenchLM's keys, which BenchLM renames and drops
-at will. A registered name the data no longer has costs its own family that one
+The registry names benchmarks as the data does, and a benchmark can leave the data or
+get another name. A registered name the data no longer has costs its own family that one
 version and nothing else: a rename that is certain (one unregistered benchmark of
 the same harness and the same normalized name) is followed, anything else is left
 out, and both are reported (audit.registry) so that the registry gets updated.

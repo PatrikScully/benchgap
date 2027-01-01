@@ -28,4 +28,5 @@ where = ["src"]
 testpaths = ["tests"]
 
 [tool.setuptools.package-data]
-benchgap = ["families.json", "holdout_results.json"]
+benchgap = ["families.json", "sources.json", "holdout_results.json"]
+"benchgap.sources" = ["*.json", "aliases/*.json"]

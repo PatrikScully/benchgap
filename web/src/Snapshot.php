@@ -23,7 +23,8 @@ use PDOException;
  *   (input outside the training range), fitted on fewer than MIN_RELIABLE_N
  *   paired models, R² below MIN_INFORMATIVE_R2.
  * The reasons are exported too, so the site can say why an estimate has low
- * confidence instead of only that it does.
+ * confidence instead of only that it does. The ± shown with an estimate is made
+ * from that error (StatedError).
  */
 final class Snapshot
 {
@@ -90,6 +91,15 @@ final class Snapshot
         'enet_mv' => 'elastic net (multivariate)',
     ];
 
+    /** The one source of the data loaded before the database named sources (src/benchgap/sources.json) */
+    private const FIRST_SOURCE = [
+        'id' => 'benchlm', 'name' => 'BenchLM.ai', 'url' => 'https://benchlm.ai/data',
+        'license' => 'CC BY-NC 4.0', 'license_url' => 'https://creativecommons.org/licenses/by-nc/4.0/',
+        'attribution' => 'Data from BenchLM.ai',
+        'changes' => 'Percentages converted to fractions; metrics that are not percentages left out; benchmark names and groups adapted.',
+        'tier' => 'archived', 'frozen' => null, 'fetched' => null, 'changed' => null, 'newest_model' => null, 'newest_release' => null,
+    ];
+
     /** The data document for the database behind $db. */
     public static function build(PDO $db): array
     {
@@ -113,9 +123,9 @@ final class Snapshot
                 'capability' => $r['capability'],
                 'harness' => $r['harness'],
                 'source_url' => $r['source_url'],
-                // what the benchmark is about (BenchLM's description; scripts/build_seed.py)
+                // what the benchmark is about (BenchLM's description, or its source's: src/benchgap/sources/)
                 'description' => $r['description'],
-                // the original benchmarks, which the leaderboard picker shows first (scripts/build_seed.py)
+                // the original benchmarks, which the leaderboard picker shows right after the live ones
                 'featured' => (bool) $r['featured'],
             ];
         }
@@ -147,11 +157,31 @@ final class Snapshot
 
         $scores = [];
         $used = [];
+        $sourceUrl = array_column($benchmarks, 'source_url', 'id');
+        $sources = self::dataSources($db);
+        $retrieved = ['b' => [], 'm' => []];    // when each benchmark's and each model's newest score was retrieved
+        $quality = [];      // each benchmark's scores by tier
         // each benchmark's scores highest first, as the leaderboards and the API list them
         foreach ($db->query('SELECT * FROM scores ORDER BY version_id, value DESC, model_id, source') as $s) {
             $row = ['m' => (int) $s['model_id'], 'b' => (int) $s['version_id'], 'v' => self::num($s['value'])];
             if ($s['source'] === 'measured') {
-                $scores[] = $row + ['s' => 'm'];
+                // where it is from (d: a source's id), when it was retrieved (t), its own page if not the
+                // benchmark's (u) and its quality tier if not its source's (q). A score without a source is
+                // from before scores had one, when all were BenchLM's: its credit must not lapse
+                $from = $s['data_source'] ?? self::FIRST_SOURCE['id'];
+                $url = isset($s['data_source']) ? ($s['source_url'] ?: $sources[$from]['url']) : $sourceUrl[$s['version_id']];
+                $tier = $s['tier'] ?? $sources[$from]['tier'];
+                $quality[$s['version_id']][$tier] = ($quality[$s['version_id']][$tier] ?? 0) + 1;
+                $scores[] = $row + ['s' => 'm', 'd' => $from] + array_filter([
+                    't' => $s['retrieved_at'],
+                    'u' => $url === $sourceUrl[$s['version_id']] ? null : $url,
+                    'q' => $tier === $sources[$from]['tier'] ? null : $tier,
+                ], fn ($x) => $x !== null);
+                foreach (['b' => $s['version_id'], 'm' => $s['model_id']] as $of => $id) {
+                    $retrieved[$of][$id] = max($retrieved[$of][$id] ?? '', $s['retrieved_at'] ?? '');
+                }
+                $sources[$from]['n_measured']++;
+                $sources[$from]['retrieved_at'] = max($sources[$from]['retrieved_at'], $s['retrieved_at']);
                 continue;
             }
             $pred = $s['prediction_json'] ? json_decode($s['prediction_json'], true) : [];
@@ -175,7 +205,7 @@ final class Snapshot
             [$tier, $why] = self::reliability($loo, $mp['metrics']['R2'] ?? null, (int) $mp['n_points'], $extrapolated);
             $scores[] = $row + [
                 's' => 'e',
-                'sd' => self::num($loo),
+                'sd' => self::num(StatedError::of($loo, (int) $mp['n_points'])),   // the ± shown; the level goes by $loo
                 'tier' => $tier,
                 'why' => $why,
                 'x' => $extrapolated,
@@ -194,6 +224,14 @@ final class Snapshot
         foreach ($benchmarks as &$b) {
             $b['n_measured'] = $count['b'][$b['id']]['m'] ?? 0;
             $b['n_estimated'] = $count['b'][$b['id']]['e'] ?? 0;
+            $b['retrieved_at'] = ($retrieved['b'][$b['id']] ?? '') ?: null;
+            // live: an independent source updates it; reported: only model makers still add scores
+            $b['status'] = match (true) {
+                isset($quality[$b['id']]['independent']) => 'live',
+                isset($quality[$b['id']]['vendor-reported']) => 'reported',
+                default => 'archived',
+            };
+            $b['n_archived'] = $quality[$b['id']]['archived'] ?? 0;   // of its measured scores
             $b['listed'] = $b['n_estimated'] >= self::LISTED['min_estimated']
                 && $b['n_measured'] + $b['n_estimated'] >= self::LISTED['min_models'];
             if ($b['listed']) {
@@ -233,6 +271,7 @@ final class Snapshot
                 'listed' => isset($count['m'][$m['id']]),
                 'n_measured' => $count['m'][$m['id']]['m'] ?? 0,
                 'n_estimated' => $count['m'][$m['id']]['e'] ?? 0,
+                'retrieved_at' => ($retrieved['m'][$m['id']] ?? '') ?: null,
             ];
         }
 
@@ -303,18 +342,29 @@ final class Snapshot
         $versionById = array_column($benchmarks, null, 'id');
         $harnessTax = self::harnessTax($db, $versionById);
 
+        // those with a measured score, most scores first
+        $sources = array_filter($sources, fn ($s) => $s['n_measured'] > 0);
+        usort($sources, fn ($p, $q) => $q['n_measured'] <=> $p['n_measured']);
+        $generated = self::generatedAt($db);
+        foreach ($sources as &$s) {
+            $s['age_days'] = isset($s['fetched']) ? (int) round((strtotime(substr($generated, 0, 10)) - strtotime($s['fetched'])) / 86400) : null;
+        }
+        unset($s);
+
         $harnesses = array_values(array_unique(array_column($benchmarks, 'harness')));
         sort($harnesses);
         $estimated = array_sum($tiers);
         $site = [
             'meta' => [
-                'generated_at' => self::generatedAt($db),
+                'generated_at' => $generated,
                 'retrieved_at' => $db->query("SELECT MAX(retrieved_at) FROM scores WHERE source = 'measured'")->fetchColumn(),
                 'harnesses' => $harnesses,
+                'sources' => $sources,
                 'counts' => [
                     'models' => count(array_filter($models, fn ($m) => $m['listed'])),
                     'benchmarks' => count($listed),
                     'measured' => count($measured),
+                    'archived' => array_sum(array_column(array_filter($benchmarks, fn ($b) => $b['listed']), 'n_archived')),
                     'estimated' => $estimated,
                     'mappings' => count($mappingDocs),
                     'cross_mappings' => count($cross),
@@ -323,6 +373,7 @@ final class Snapshot
                 ],
                 'quality_gate' => self::QUALITY_GATE + ['n_candidates' => count(Curves::EQUATIONS)],
                 'confidence_levels' => self::RELIABILITY,
+                'stated_error' => ['scale' => StatedError::SCALE, 'floor_pp' => StatedError::FLOOR_PP, 'few_models' => StatedError::FEW_MODELS],
                 'dense' => self::DENSE,
                 'methods' => self::METHOD_LABELS,
                 'providers' => array_column([...array_values(self::PROVIDERS), self::OTHER_PROVIDER], 1, 0),
@@ -348,21 +399,23 @@ final class Snapshot
 
     /**
      * The leaderboard picker's order of each capability's listed benchmarks (ids, by
-     * capability): the original (featured) benchmarks first, in the site's order, then the
-     * others, the most measured first.
+     * capability): those an independent source still updates first, then the original (featured)
+     * ones, in the site's order, then the others; live and other ones by how many were measured.
      */
     private static function picker(array $benchmarks): array
     {
         $out = [];
         foreach ($benchmarks as $b) {
             if ($b['listed']) {
-                $out[$b['capability']][$b['featured'] ? 'featured' : 'rest'][] = $b;
+                $out[$b['capability']][$b['status'] === 'live' ? 'live' : ($b['featured'] ? 'featured' : 'rest')][] = $b;
             }
         }
         foreach ($out as &$c) {
-            $rest = $c['rest'] ?? [];
-            usort($rest, fn ($p, $q) => [$q['n_measured'], strtolower($p['label'])] <=> [$p['n_measured'], strtolower($q['label'])]);
-            $c = array_column([...$c['featured'] ?? [], ...$rest], 'id');
+            $c += ['live' => [], 'featured' => [], 'rest' => []];
+            foreach (['live', 'rest'] as $part) {
+                usort($c[$part], fn ($p, $q) => [$q['n_measured'], strtolower($p['label'])] <=> [$p['n_measured'], strtolower($q['label'])]);
+            }
+            $c = array_column([...$c['live'], ...$c['featured'], ...$c['rest']], 'id');
         }
         return $out;
     }
@@ -518,11 +571,14 @@ final class Snapshot
 
     /**
      * The home page's benchmark key: DEFAULT_BENCH, or if the data has no such listed benchmark,
-     * the listed one with the most measured scores. $benchmarks: arrays with key, listed, n_measured.
+     * the listed one with the most measured scores. One that is no longer updated only if all are.
+     * $benchmarks: arrays with key, listed, n_measured, status.
      */
     public static function home(array $benchmarks): string
     {
-        $measured = array_column(array_filter($benchmarks, fn ($b) => $b['listed']), 'n_measured', 'key');
+        $listed = array_filter($benchmarks, fn ($b) => $b['listed']);
+        $live = array_filter($listed, fn ($b) => ($b['status'] ?? null) === 'live');
+        $measured = array_column($live ?: $listed, 'n_measured', 'key');
         if (!$measured || isset($measured[self::DEFAULT_BENCH])) {
             return self::DEFAULT_BENCH;
         }
@@ -546,9 +602,9 @@ final class Snapshot
             $pp = $looRmse * 100;
             $level = $pp <= self::RELIABILITY['high_max_pp'] ? 0 : ($pp <= self::RELIABILITY['medium_max_pp'] ? 1 : 2);
             if ($level === 1) {
-                $why[] = sprintf('cross-validated error ±%.1f pp', $pp);
+                $why[] = sprintf('cross-validated error of the fit %.1f pp', $pp);
             } elseif ($level === 2) {
-                $why[] = sprintf('large cross-validated error ±%.1f pp', $pp);
+                $why[] = sprintf('large cross-validated error of the fit %.1f pp', $pp);
             }
         }
         if ($extrapolated) {
@@ -644,6 +700,14 @@ final class Snapshot
         } catch (PDOException) {
             return false;
         }
+    }
+
+    /** The data sources by id, with no scores counted yet. */
+    private static function dataSources(PDO $db): array
+    {
+        $rows = self::hasTable($db, 'data_sources') ? $db->query('SELECT * FROM data_sources')->fetchAll() : [];
+        return array_map(fn ($s) => $s + ['retrieved_at' => null, 'n_measured' => 0],
+            array_column($rows, null, 'id') + [self::FIRST_SOURCE['id'] => self::FIRST_SOURCE]);
     }
 
     /** Sort key of a candidate mapping: lowest LOO error, then lowest RMSE. */

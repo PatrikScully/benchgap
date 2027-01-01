@@ -37,7 +37,7 @@ export const legend = () => html`<div class="legend" aria-label="Legend">
       <span><span class="sw high"></span><i>High confidence</i></span>
       <span><span class="sw medium"></span><i>Medium confidence</i></span>
       <span><span class="sw low"></span><i>Low confidence</i>: treat with caution</span>
-      <span><span class="whisk"></span>± cross-validated error</span>
+      <span><span class="whisk"></span>± expected error: about 2 in 3 real scores are within it</span>
     </div>`;
 
 // segmented control with a sliding pill; options are [value, label] pairs. A click closes the

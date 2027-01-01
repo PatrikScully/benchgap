@@ -1,0 +1,10 @@
+{
+ "note": "ParseBench's names, as parsebench.split writes them. Each had the site's score on 2026-12-31.",
+ "accept": {
+  "Claude-Haiku-4.5-Disable-Thinking": "claude-haiku-4-5",
+  "Claude-Haiku-4.5-Thinking": "claude-haiku-4-5-thinking",
+  "Claude-Opus-4.6": "claude-opus-4-6",
+  "DeepSeek-V4.1-Flash": "deepseek-v4-1-flash"
+ },
+ "deny": {}
+}

@@ -1,0 +1,13 @@
+{
+ "note": "OpenRouter's slugs that read differently than in shared.json, read with the version id next to each.",
+ "accept": {
+  "qwen/qwen3-235b-a22b-2507": "qwen3-235b-2507",
+  "qwen/qwen3-coder": "qwen3-coder-480b-a35b",
+  "upstage/solar-pro4": "solar-pro-4"
+ },
+ "deny": {
+  "deepseek/deepseek-chat-v3.1": "run with or without thinking: not stated",
+  "nvidia/nemotron-3.5-super-vl": "the site keeps its builds apart, and the hosts do not say theirs",
+  "deepseek/deepseek-chat-v3-0324": "run at one host only, and 20 points below another measurement of it: a broken copy?"
+ }
+}

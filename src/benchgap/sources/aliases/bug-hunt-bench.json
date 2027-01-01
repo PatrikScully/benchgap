@@ -1,0 +1,9 @@
+{
+ "note": "Bug Hunt Bench's names that read differently than in shared.json. Muse Wonder Full 1.0: the site had its 42 bugs.",
+ "accept": {
+  "Muse Wonder Full 1.0": "muse-wonder-full"
+ },
+ "deny": {
+  "Ox Alpha (stealth)": "a model under a cover name"
+ }
+}

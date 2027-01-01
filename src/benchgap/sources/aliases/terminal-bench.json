@@ -1,0 +1,11 @@
+{
+ "note": "The ids in Terminal-Bench's files that read differently than in shared.json. Checked against the site's scores on 2026-12-31 and the files' own labels.",
+ "accept": {
+  "bedrock/global.amazon.ergo-1.0": "amazon-ergo",
+  "openai/inkling-small-1102-rc17": "inkling-2-small",
+  "openrouter/nvidia/nemotron-3.5-super-vl": "nemotron-3-5-super-vl-120b-a12b"
+ },
+ "deny": {
+  "fusion": "GitHub's router over several models, not a model"
+ }
+}

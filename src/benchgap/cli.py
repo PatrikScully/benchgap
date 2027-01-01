@@ -22,6 +22,7 @@ from .report import (
     render_matrix,
 )
 from .fitting import predict as predict_with
+from .sources.rows import SourceError
 
 DEFAULT_DB = Path("data") / "benchgap.db"
 DEFAULT_SEED = Path("data") / "seed" / "scores.csv"
@@ -306,6 +307,80 @@ def cmd_predict(args: argparse.Namespace) -> None:
           f" ({row['method']}){note}")
 
 
+def _sources(args: argparse.Namespace):
+    """The store of the sources, the baseline's rows and the site's models."""
+    from .sources import baseline
+    from .sources.identity import Identity
+    from .sources.store import Store
+
+    store = Store(args.store)
+    rows = baseline.load(carried=Path(args.carried))
+    models = dict.fromkeys((r["model_slug"], r["model_name"]) for r in rows)
+    return store, rows, Identity(models, baseline.releases(), store.table("models.csv"))
+
+
+def cmd_sources_fetch(args: argparse.Namespace) -> None:
+    from .sources import adapters, baseline, run
+    from .sources.http import Client
+
+    for sid in [*filter(None, [args.only]), *(args.accept or ())]:
+        if sid not in adapters():
+            sys.exit(f"error: no source {sid!r}: one of {', '.join(adapters())}")
+    client = Client()
+    if not args.only:
+        try:
+            baseline.carry(client, Path(args.carried))
+        except Exception as e:      # the copy of an earlier run does as well, if it is there and intact
+            run.warn("the carried boards were not renewed", e)
+    store, rows, identity = _sources(args)
+    errors = run.fetch(store, client, rows, identity, run.today(), args.only, args.accept or ())
+    if not args.only and all("error" in store.about(sid) for sid in adapters()):
+        sys.exit("error: every source failed; the site keeps its data")
+    print(f"fetched {len(adapters()) - len(errors)} sources without an error" if not args.only else f"fetched {args.only}")
+
+
+def cmd_sources_merge(args: argparse.Namespace) -> None:
+    from .sources import baseline, merge, run
+    from .sources.report import report
+    from .sources.store import to_csv, write
+
+    store, rows, identity = _sources(args)
+    merged = merge.merge(store, rows, identity, run.today(), baseline.site_estimates(Path(args.carried)))
+    write(Path(args.output), to_csv(merged.rows, merge.COLUMNS))
+    if args.report:
+        with open(args.report, "a", encoding="utf-8") as fh:
+            fh.write(report(store, merged, run.today()))
+    print(f"wrote {args.output}: {len(merged.rows)} scores ({', '.join(f'{n} {sid}' for sid, n in merged.used.most_common())}),"
+          f" {len(merged.created)} new models, {len(merged.boards)} benchmarks the baseline does not have")
+
+
+def cmd_sources_check(args: argparse.Namespace) -> None:
+    from .sources import publish
+    from .sources.store import Store
+
+    store = Store(args.store)
+    now = publish.check(store, _conn(args), args.accept_merged)
+    print(", ".join(f"{n} {k}" for k, n in now.items()))
+
+
+def cmd_sources_loaded(args: argparse.Namespace) -> None:
+    from .sources import publish, run
+    from .sources.store import Store
+
+    store = Store(args.store)
+    print(f"logged {publish.loaded(store, run.today())} changes")
+
+
+def cmd_sources_status(args: argparse.Namespace) -> None:
+    from .sources import report, run
+    from .sources.store import Store
+
+    store = Store(args.store)
+    print("\n".join(report.status(store)))
+    if bad := run.problems(store, run.today()):
+        sys.exit("error: " + "\nerror: ".join(bad))
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="benchgap",
@@ -424,6 +499,27 @@ def build_parser() -> argparse.ArgumentParser:
     sql.add_argument("output", default="dist/benchgap.sql", nargs="?", help="output .sql path")
     sql.set_defaults(func=cmd_sql)
 
+    src = sub.add_parser("sources", help="fetch the sources of measured scores and merge them onto the baseline")
+    src.add_argument("--store", default="data/sources", help="the sources' last good rows, kept between runs")
+    src.add_argument("--carried", default="data/carried", help="the baseline's boards that are not in the repository")
+    steps = src.add_subparsers(dest="step", required=True)
+    step = steps.add_parser("fetch", help="fetch every source; one that fails keeps its last good rows")
+    step.add_argument("--only", metavar="ID", help="only this source")
+    step.add_argument("--accept", metavar="ID", action="append",
+                      help="accept a change of this source that is too big to pass the checks, once")
+    step.set_defaults(func=cmd_sources_fetch)
+    step = steps.add_parser("merge", help="write the seed CSV from the baseline and the last good rows")
+    step.add_argument("output", default=str(DEFAULT_SEED), nargs="?", help="output CSV path")
+    step.add_argument("--report", help="append a report in Markdown to this file ($GITHUB_STEP_SUMMARY)")
+    step.set_defaults(func=cmd_sources_merge)
+    step = steps.add_parser("check", help="before a load: has the finished database lost too much since the last one?")
+    step.add_argument("--accept-merged", action="store_true", help="load it all the same, once")
+    step.set_defaults(func=cmd_sources_check)
+    step = steps.add_parser("loaded", help="after a load: write the change log")
+    step.set_defaults(func=cmd_sources_loaded)
+    step = steps.add_parser("status", help="each source's state; fails if one failed, is stale, or none has changed for days")
+    step.set_defaults(func=cmd_sources_status)
+
     pred = sub.add_parser(
         "predict", help="map a score between two versions (fractions or percent)"
     )
@@ -436,7 +532,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
-    args.func(args)
+    try:
+        args.func(args)
+    except SourceError as e:
+        sys.exit(f"error: {e}")
 
 
 if __name__ == "__main__":

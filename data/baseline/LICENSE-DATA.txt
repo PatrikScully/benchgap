@@ -1,0 +1,11 @@
+benchlm-2026-12-31.csv.gz and releases.csv are not covered by benchgap's MIT license.
+
+They contain data from BenchLM.ai (https://benchlm.ai/data), used under the Creative Commons
+Attribution-NonCommercial 4.0 International license (CC BY-NC 4.0,
+https://creativecommons.org/licenses/by-nc/4.0/), and remain under it: credit "Data from
+BenchLM.ai", and no commercial use.
+
+The copy is frozen: as of 31 December 2026, never updated.
+
+Changes made: percentages converted to fractions; metrics that are not percentages left out;
+benchmark names and groups adapted; results of Artificial Analysis left out.

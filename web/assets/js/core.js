@@ -6,7 +6,7 @@ export const REPO_URL = "https://github.com/hollorol/benchgap";
 // the ledes below are also on the pages serve.php renders (src/Pages.php): keep the two in step
 export const ABOUT = "benchgap is an LLM benchmark leaderboard that fills in the missing scores. Most models are only "
   + "ever run on a handful of benchmarks, so benchgap calibrates benchmarks against each other on the models "
-  + "measured on both, then estimates each missing score with its cross-validated error and a confidence level. "
+  + "measured on both, then estimates each missing score with its expected error and a confidence level. "
   + "Measured and estimated scores are always marked apart.";
 
 // --- state ------------------------------------------------------------------

@@ -15,7 +15,7 @@ from benchgap.gapfill import extrapolation, gapfill
 from benchgap.ingest import ingest_csv
 from benchgap.report import mapping_summary, render_matrix, score_matrix
 
-from conftest import CROSS_MIN_PAIRS, SEED
+from conftest import CROSS_MIN_PAIRS, seed_with_source
 
 # Snapshot expectations for the test seed (regenerate if it changes).
 N_MODELS = 206
@@ -34,8 +34,9 @@ def conn(tmp_path):
     c.close()
 
 
-def test_ingest(conn):
-    n = ingest_csv(conn, SEED)
+def test_ingest(conn, tmp_path):
+    seed = seed_with_source(tmp_path / "seed.csv")
+    n = ingest_csv(conn, seed)
     assert n == N_MEASURED
     assert conn.execute("SELECT COUNT(*) FROM models").fetchone()[0] == N_MODELS
     assert (
@@ -51,7 +52,7 @@ def test_ingest(conn):
     assert about["aa-terminal-bench4"].startswith("The current Terminal-Bench release measures")
     assert about["critpt"] is None
     # idempotent
-    ingest_csv(conn, SEED)
+    ingest_csv(conn, seed)
     assert (
         conn.execute("SELECT COUNT(*) FROM scores WHERE source = 'measured'").fetchone()[0]
         == N_MEASURED

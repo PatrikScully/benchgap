@@ -6,7 +6,7 @@ import { dot, confidenceFlag, legend, track, renderNotFound } from "../ui.js";
 
 // the model page's lede (Pages::modelLead)
 function modelLead(m) {
-  return `As of ${D.meta.retrieved_at}, ${m.name} (${providerLabel(m.provider)}) has measured scores on ${m.n_measured} benchmark${m.n_measured === 1 ? "" : "s"}`
+  return `As of ${m.retrieved_at || D.meta.retrieved_at}, ${m.name} (${providerLabel(m.provider)}) has measured scores on ${m.n_measured} benchmark${m.n_measured === 1 ? "" : "s"}`
     + (m.n_estimated ? ` and estimated scores on ${m.n_estimated} more` : "") + ".";
 }
 

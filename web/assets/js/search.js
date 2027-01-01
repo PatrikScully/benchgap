@@ -68,9 +68,9 @@ function initSearch(openSearch) {
   const items = [
     ...ix.listedModels.map((m) => ({ type: "model", label: m.name, text: fold(m.name + " " + m.slug), href: modelHref(m),
       meta: `${providerLabel(m.provider)} · ${m.n_measured} measured`, weight: m.n_measured, icon: dot(m) })),
-    // the listed benchmarks, the original ones first
+    // the listed benchmarks: those still updated first, then the original ones
     ...ix.listed.map((b) => ({ type: "bench", label: b.label, text: fold(b.label + " " + b.key), href: benchHref(b),
-      meta: `${capLabel(b.capability)} · ${b.n_measured} measured`, weight: b.n_measured + (b.featured ? 1e4 : 0), icon: BENCH_ICON })),
+      meta: `${capLabel(b.capability)} · ${b.n_measured} measured`, weight: b.n_measured + (b.status === "live" ? 2e4 : 0) + (b.featured ? 1e4 : 0), icon: BENCH_ICON })),
   ];
   let type = store.get("search-type", "all");
   if (!SEARCH_TYPES.some(([t]) => t === type)) type = "all";
@@ -79,7 +79,7 @@ function initSearch(openSearch) {
 
   function draw() {
     const q = input.value.trim();
-    // nothing typed: the most measured models and the original benchmarks
+    // nothing typed: the most measured models and benchmarks that are still updated
     const pool = q ? ranked(items, q) : items.slice().sort((a, b) => b.weight - a.weight);
     const n = { all: pool.length, model: 0, bench: 0 };
     pool.forEach((it) => n[it.type]++);

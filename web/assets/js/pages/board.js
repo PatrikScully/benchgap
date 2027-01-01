@@ -89,12 +89,12 @@ function hero() {
 }
 
 // "As of …, the highest measured score on X is …": the leaderboard's lede (Pages::benchmarkLead),
-// its top score and model in bold
+// its top score and model in bold; the day is that score's, which may no longer be updated
 function benchLead(b, scores) {
   const top = scores.find((s) => s.s === "m");   // scores come highest first
   const n = b.n_estimated;
   const more = n === 1 ? "1 more model has an estimated score" : `${n} more models have estimated scores`;
-  return html`${top ? html`As of ${D.meta.retrieved_at}, the highest measured score on ${b.label} is <b>${pct(top.v)}%</b> by <b>${ix.model.get(top.m).name}</b>. ` : nothing}${n
+  return html`${top ? html`As of ${top.t || b.retrieved_at || D.meta.retrieved_at}, the highest measured score on ${b.label} is <b>${pct(top.v)}%</b> by <b>${ix.model.get(top.m).name}</b>. ` : nothing}${n
     ? `${more}, calibrated from the benchmarks they were measured on.` : nothing}`;
 }
 
@@ -138,15 +138,18 @@ function boardBody(b, all) {
       </div>
       <div class="board-intro fresh">${b.description ? html`<p class="board-about">${b.description}</p>` : nothing}<div class="board-facts">
         <p class="board-lead">${benchLead(b, all)}</p>
-        <div class="src">${b.n_measured} measured · <i>${nEst} estimated</i>${nLow ? ` (${nLow} low confidence)` : ""}${b.source_url
-          ? html` · source: <a href="${b.source_url}" rel="noopener" target="_blank">${host(b.source_url)}</a>` : nothing}</div>
+        <div class="src">${b.n_measured} measured · <i>${nEst} estimated</i>${nLow ? ` (${nLow} low confidence)` : ""}${sources(all)}${b.status === "archived" ? ` · no longer updated, as of ${b.retrieved_at}` : b.n_archived ? ` · ${b.n_archived} no longer updated` : ""}</div>
       </div></div>`)}
       <div class="controls">${showSeg(() => { flip($("#board-sec"), ".row", draw); })}</div>
       ${legend()}
       <div id="board-rows">${boardRows(b, all)}</div>
       ${nEst === 0 ? html`<p class="muted" style="margin-top:1rem">No estimates for this benchmark: no same-capability benchmark calibrates it well enough (see <a href="/calibration">Calibration</a>).</p>` : nothing}`;
 }
-const host = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
+// the sources of a board's measured scores, with their licenses
+const sources = (scores) => {
+  const used = new Set(scores.map((s) => s.d));
+  return D.meta.sources.filter((s) => used.has(s.id)).map((s, i) => html`${i ? ", " : " · source: "}<a href="/method#sources">${s.name}</a> (${s.license}${s.frozen ? `, frozen ${s.frozen}` : ""})`);
+};
 
 // a leaderboard longer than TAIL.min_rows folds where the scores drop below TAIL.below (never
 // before row TAIL.min_rows), if more than TAIL.more_below rows score below it; one longer than

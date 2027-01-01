@@ -1,0 +1,137 @@
+{
+  "note": "The sources of the measured scores. Their order is their precedence among sources of one tier (sources/merge.py): the benchmarks' owners, independent runners, model makers, models.dev. 'enabled' sources have an adapter in sources/ and are fetched daily; a 'frozen' one is not fetched any more. 'attribution' is the credit the source asks for; no full stop at its end.",
+  "sources": [
+    {
+      "id": "benchlm",
+      "name": "BenchLM.ai",
+      "url": "https://benchlm.ai/data",
+      "license": "CC BY-NC 4.0",
+      "license_url": "https://creativecommons.org/licenses/by-nc/4.0/",
+      "attribution": "Data from BenchLM.ai",
+      "changes": "Percentages converted to fractions; metrics that are not percentages left out; benchmark names and groups adapted.",
+      "tier": "archived",
+      "frozen": "2026-12-31",
+      "enabled": true
+    },
+    {
+      "id": "epoch",
+      "name": "Epoch AI",
+      "url": "https://epoch.ai/benchmarks",
+      "license": "CC BY 4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Epoch AI, 'Capabilities & benchmarking'. Published online at epoch.ai. Retrieved from https://epoch.ai/benchmarks",
+      "changes": "Epoch AI's own runs only; one run chosen per model; model names matched to benchgap's.",
+      "tier": "independent",
+      "frozen": null,
+      "enabled": true
+    },
+    {
+      "id": "terminal-bench",
+      "name": "Terminal-Bench",
+      "url": "https://github.com/harbor-framework/terminal-bench",
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/harbor-framework/terminal-bench/blob/main/LICENSE",
+      "attribution": "Terminal-Bench, harbor-framework",
+      "changes": "Version 4.1 only; scores computed from the counts of solved trials; one run chosen per model; model names matched to benchgap's.",
+      "tier": "independent",
+      "frozen": null,
+      "enabled": true
+    },
+    {
+      "id": "decision-index",
+      "name": "Decision Index",
+      "url": "https://huggingface.co/datasets/multimodalart/decision-index-leaderboard",
+      "license": "CC BY 4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Jev Decision Index, multimodalart",
+      "changes": "Percentages converted to fractions; only the systems that the site has, and new ones; model names matched to benchgap's.",
+      "tier": "independent",
+      "frozen": null,
+      "enabled": true
+    },
+    {
+      "id": "bug-hunt-bench",
+      "name": "Bug Hunt Bench",
+      "url": "https://github.com/phuryn/bug-hunt-bench",
+      "license": "MIT",
+      "license_url": "https://github.com/phuryn/bug-hunt-bench#author-and-license",
+      "attribution": "Bug Hunt Bench, Pawel Huryn, https://github.com/phuryn/bug-hunt-bench",
+      "changes": "Bugs fixed divided by all 105 (up to 31 December 2026 the site showed them divided by 100); quantised builds and superseded runs left out; one run chosen per model; model names matched to benchgap's.",
+      "tier": "independent",
+      "frozen": null,
+      "enabled": true
+    },
+    {
+      "id": "skillsbench",
+      "name": "SkillsBench",
+      "url": "https://github.com/benchflow-ai/skillsbench",
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/benchflow-ai/skillsbench/blob/main/LICENSE",
+      "attribution": "SkillsBench, BenchFlow",
+      "changes": "Percentages converted to fractions; the best harness chosen per model; model names matched to benchgap's.",
+      "tier": "independent",
+      "frozen": null,
+      "enabled": true
+    },
+    {
+      "id": "parsebench",
+      "name": "ParseBench",
+      "url": "https://github.com/run-llama/ParseBench",
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/run-llama/ParseBench/blob/main/LICENSE",
+      "attribution": "ParseBench, LlamaIndex (run-llama)",
+      "changes": "Percentages converted to fractions; document-parsing products and unverified rows left out; the best run of each model; model names matched to benchgap's.",
+      "tier": "independent",
+      "frozen": null,
+      "enabled": true
+    },
+    {
+      "id": "vals",
+      "name": "Vals AI",
+      "url": "https://www.vals.ai/benchmarks",
+      "license": "CC BY 4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Vals AI, https://www.vals.ai. The page of each benchmark states the licence CC BY 4.0",
+      "changes": "Only pages that state CC BY 4.0 in their structured data, checked at every fetch; runs in another harness left out; percentages converted to fractions; model names matched to benchgap's.",
+      "tier": "independent",
+      "frozen": null,
+      "enabled": true
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "url": "https://openrouter.ai/benchmarks/gpqa-diamond",
+      "license": "CC BY 4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Source: OpenRouter (openrouter.ai), licensed under CC BY 4.0",
+      "changes": "OpenRouter's own runs of GPQA Diamond only; one score per model, the median over the hosts that serve it; model names matched to benchgap's.",
+      "tier": "independent",
+      "frozen": null,
+      "enabled": true
+    },
+    {
+      "id": "huggingface-makers",
+      "name": "Model makers on Hugging Face",
+      "url": "https://huggingface.co",
+      "license": "Apache-2.0, MIT or CC BY 4.0, as each repository states",
+      "license_url": "https://huggingface.co/terms-of-service",
+      "attribution": "Reported by each model's maker; every score links to the page it is from",
+      "changes": "Structured results in the makers' own, openly licensed repositories only; percentages converted to fractions; model names matched to benchgap's.",
+      "tier": "vendor-reported",
+      "frozen": null,
+      "enabled": true
+    },
+    {
+      "id": "models-dev",
+      "name": "models.dev",
+      "url": "https://models.dev",
+      "license": "MIT",
+      "license_url": "https://github.com/sst/models.dev/blob/dev/LICENSE",
+      "attribution": "Copyright (c) 2025 models.dev. Scores as reported at each score's own link",
+      "changes": "Only what a model's own maker reports on its own pages; results of Artificial Analysis left out, also where a maker cites them; percentages converted to fractions; one run chosen per model; model names matched to benchgap's.",
+      "tier": "vendor-reported",
+      "frozen": null,
+      "enabled": true
+    }
+  ]
+}

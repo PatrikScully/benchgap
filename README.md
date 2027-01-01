@@ -16,7 +16,7 @@ Most language models are only ever run on a handful of benchmarks, so every
 leaderboard is mostly empty cells. benchgap fills them, carefully. It
 calibrates benchmarks against each other on the models measured on both,
 predicts each missing score from that model's own measured results, and
-attaches the cross-validated error and a confidence level to every estimate.
+attaches the expected error and a confidence level to every estimate.
 Estimates are never used to make other estimates, calibrations never cross
 capabilities, and a gap that can't be filled honestly stays a gap.
 
@@ -33,8 +33,8 @@ y = y0 + Vmax * x / (K + x)
 
 fits far better (LOO-CV RMSE ~4 pp on the paired models) than linear or
 quadratic alternatives. benchgap generalizes that to a multi-benchmark
-database (every percentage-scale benchmark in the [BenchLM.ai](https://benchlm.ai/data)
-data, refreshed daily), with mapping candidates fitted per version pair, model
+database (fetched every day from the benchmarks' owners, independent testers and
+model makers, see [Sources](#sources)), with mapping candidates fitted per version pair, model
 selection by leave-one-out cross-validation, and gapfilled scores stored with
 full provenance.
 
@@ -46,14 +46,18 @@ Deterministic least-squares today; probabilistic fitters later - see
 ```
 benchgap/
 ├── data/
-│   ├── benchlm/                 # BenchLM's data files (downloaded, not committed)
-│   ├── seed/scores.csv          # long-format seed (scripts/build_seed.py; not committed)
+│   ├── baseline/                # the scores frozen on 2026-12-31, where the sources start from
+│   ├── sources/                 # each source's last good rows (not committed here: the branch 'data')
+│   ├── carried/                 # the baseline's boards that may not be in git, read back from the site
+│   ├── seed/scores.csv          # long-format seed (benchgap sources merge; not committed)
 │   └── benchgap.db              # the database the pipeline builds (init … gapfill)
 ├── scripts/
-│   ├── build_seed.py            # downloads BenchLM's data, writes data/seed/scores.csv
+│   ├── build_seed.py            # how the baseline was made from BenchLM's files (not run any more)
+│   ├── data_branch.sh           # data/sources to and from the branch 'data' (update-data.yml)
 │   └── load_database.sh         # publishes a build on the server (update-data.yml)
 ├── src/benchgap/
 │   ├── db.py                    # schema + data access (capability, unit, multi-mappings)
+│   ├── sources/ + sources.json  # the sources of measured scores: fetch, check, match names, merge
 │   ├── ingest.py                # seed CSV -> database
 │   ├── fitting.py               # monotone univariate candidates, fit, LOO-CV, selection
 │   ├── fit.py                   # mapping fits (within and across capabilities) + quality gate
@@ -80,14 +84,15 @@ benchgap/
 ├── compose.yaml                 # the local dev stack (docker compose up)
 ├── docker/dev/Dockerfile        # its web server: Apache with PHP, as benchgap.net runs it
 ├── .github/workflows/           # deploy web/ on every push to main; refresh the data daily
-└── tests/                       # pytest; tests/data/seed.csv is a fixed BenchLM subset
+└── tests/                       # pytest; tests/data/seed.csv is a fixed subset of the baseline
 ```
 
 ## Usage
 
 ```bash
 uv venv && uv pip install -e ".[dev]"  # or: pip install -e ".[dev]"
-python scripts/build_seed.py --fetch   # download BenchLM's newest results -> data/seed/scores.csv
+benchgap sources fetch                 # every source's newest scores -> data/sources/
+benchgap sources merge                 # ... merged onto the baseline -> data/seed/scores.csv
 benchgap init                          # create data/benchgap.db
 benchgap ingest                        # load data/seed/scores.csv
 benchgap fit -v                        # fit univariate mappings per version pair (every core; -j N)
@@ -98,6 +103,7 @@ benchgap harness-tax                   # measure how much harnesses disagree (da
 uv run python scripts/export_paper.py  # regenerate exports/paper/ from data/harness_tax.json
 benchgap fit --cache .fit-cache        # reuse the fits whose data did not change since the last run (any fit command)
 benchgap gapfill                       # fill missing scores (prefers multi where it wins)
+uv run python scripts/model_removal_test.py --models glm-5  # remove a model, refit, compare its estimates with its real scores
 benchgap report                        # dense-core score matrix (terminal)
 benchgap html                          # self-contained HTML report -> data/report.html
 benchgap predict terminal-bench-4/current aa-terminal-bench4/current 59.6
@@ -125,7 +131,7 @@ gapfilled cells highlighted. Charts are embedded as base64 PNGs, so the
 file works offline and can be shared as-is.
 
 The tests run on `tests/data/seed.csv`, a fixed 20-benchmark subset of the
-BenchLM data, so they stay fast and do not change with the daily data; the
+baseline, so they stay fast and do not change with the daily data; the
 web tests need PHP and `web/vendor` (`composer install --working-dir web`).
 The deploy workflow runs them before every upload.
 
@@ -140,7 +146,7 @@ as its only library) and a small [Slim 4](https://www.slimframework.com/) backen
 that computes the site's data and the public API from the benchgap database.
 Every push to `main` deploys `web/`
 (`.github/workflows/deploy.yml`), and every day `.github/workflows/update-data.yml`
-downloads BenchLM's newest results, recomputes every calibration and estimate,
+fetches the [sources](#sources), recomputes every calibration and estimate,
 and publishes them; pages, the API and llms.txt show the new data and its
 dates right away. Run it by hand with `gh workflow run update-data.yml`.
 
@@ -199,7 +205,11 @@ page; `/compare/<a>/<b>.md` for a pair of models), linked from each page's
 `<link rel="alternate">` and from `llms.txt`, which also spells out the compare
 URLs; `llms-full.txt` gives every leaderboard in one document.
 
-Every estimate carries a **confidence level** computed in `web/src/Snapshot.php`:
+Every estimate carries a **±**, set so that about 68% of real scores are within it.
+`web/src/StatedError.php` makes it from the calibration's leave-one-out error, which is
+too small by itself, and explains the formula.
+
+The **confidence level** is computed in `web/src/Snapshot.php` from the leave-one-out error:
 high (LOO RMSE <= 5 pp), medium (<= 10 pp) or low (above), demoted
 one level each for an extrapolated input, a mapping fitted on fewer than
 8 models, or R2 < 0.5. Measured bars are solid; estimates are hatched and
@@ -226,7 +236,9 @@ with ETags and open CORS:
 
 Benchmarks are addressed by `name/version` and models by slug (stable across
 rebuilds). Scores are fractions; estimated scores carry `estimate` with
-`confidence`, `error_pp`, `reasons` and the measured `inputs` they came from.
+`confidence`, `error_pp`, `reasons` and the measured `inputs` they came from,
+measured ones `provenance`: source, page, license, date and quality tier.
+`index.json` lists the sources with their last fetch, last change and newest model.
 
 ## Data model
 
@@ -302,7 +314,7 @@ no mapping, so their gaps stay gaps instead of being filled with noise.
 Warnings the pipeline tracks: predictions outside the training x-range are
 flagged `extrapolated` in `prediction_json` and in the `predict` CLI
 output. Mapping coefficients are harness-specific: each benchmark version
-records whose run it is (`artificial-analysis`, `vals-ai` or `published`).
+records whose run it is (`artificial-analysis`, `epoch-ai`, `vals-ai` or `published`).
 
 ## Harness tax
 
@@ -352,13 +364,17 @@ and harness effects - which is why it is a candidate, out of the aggregates.
 
 ## Adding benchmarks
 
-New BenchLM benchmarks arrive with the daily update; `scripts/build_seed.py`
-sets each one's capability (`CAPABILITIES`) and which ones the leaderboard
-picker shows first (`FEATURED`). Any CSV with the seed's columns can be
-ingested too: `model_slug, model_name, release, benchmark, version, label,
-featured, capability, unit, harness, score, source_url, retrieved_at`, and
-optionally `description` (what the benchmark is about, shown under its
-leaderboard's heading). Then
+New benchmarks of Epoch AI and Vals AI arrive with the daily update: one that is a
+fraction or percentage where more is better is shown once 5 of the site's models are
+on it, with the capability that the rules of `sources/boards.py` give its name. Those
+the rules do not cover are listed in the run's report. Another source is an adapter in
+`src/benchgap/sources/` (see its `__init__.py`; `epoch.py` is the one to read first) and an
+entry in `sources.json`.
+
+Any CSV with the seed's columns can be ingested too: `model_slug, model_name, release,
+benchmark, version, label, featured, capability, unit, harness, score, data_source` (an id of
+`sources.json`), `source_url, retrieved_at`, and optionally `description` (what the
+benchmark is about, shown under its leaderboard's heading) and `tier`. Then
 rerun `fit`, `multifit` and `gapfill` (and `crossfit`, `crossmultifit` for the
 website's views): mappings are fitted automatically for every same-capability
 version pair with at least 5 paired models.
@@ -384,10 +400,49 @@ the deterministic one without migration:
 
 ## Sources
 
-- [BenchLM.ai](https://benchlm.ai/data) (CC BY-NC 4.0, "Data from BenchLM.ai"):
-  the measured scores of every model on every benchmark it tracks, including
-  the runs of Artificial Analysis and Vals AI and published results; each
-  benchmark's `source_url` points to its origin.
+Every measured score names its source, its page there, the license, the day it was
+retrieved and a quality tier, on the site and in the API. The first of these that has a score of a
+model on a benchmark gives it, but a score of the frozen copy is replaced only on a board that a
+source continues:
+
+| Tier | Source | What is taken | License |
+| --- | --- | --- | --- |
+| independent | [Epoch AI](https://epoch.ai/benchmarks) | its own runs | CC BY 4.0 |
+| | [Terminal-Bench](https://github.com/harbor-framework/terminal-bench) 4.1 | the owner's board | Apache-2.0 |
+| | [Decision Index](https://huggingface.co/datasets/multimodalart/decision-index-leaderboard) | the owner's board | CC BY 4.0 |
+| | [Bug Hunt Bench](https://github.com/phuryn/bug-hunt-bench) | the owner's board | MIT |
+| | [SkillsBench](https://github.com/benchflow-ai/skillsbench) 1.1 | the owner's board | Apache-2.0 |
+| | [ParseBench](https://github.com/run-llama/ParseBench) | the owner's verified rows | Apache-2.0 |
+| | [Vals AI](https://www.vals.ai/benchmarks) | its own runs | CC BY 4.0 |
+| | [OpenRouter](https://openrouter.ai/benchmarks/gpqa-diamond) | its own runs of GPQA Diamond | CC BY 4.0 |
+| vendor-reported | makers' repositories on [Hugging Face](https://huggingface.co) | structured results of their own models | as each states |
+| | [models.dev](https://models.dev) | what makers report of their own models | MIT |
+| archived | [BenchLM.ai](https://benchlm.ai/data) | the site's scores of 31 December 2026 | CC BY-NC 4.0 |
+
+Until the end of 2026 all scores came from BenchLM.ai. That copy is frozen: its scores stay on the
+site, marked as no longer updated. Where a source continues the same board, its scores replace them;
+elsewhere the sources only add the scores that are missing. Nothing new is taken from BenchLM.ai or
+Artificial Analysis. The boards that Artificial Analysis ran are not in `data/baseline/` or the
+branch `data`: the daily job reads them back from the site, and uses them only if they are exactly
+what they were (`sources/baseline.py`). The tests'
+sample of an older BenchLM.ai copy (`tests/data/seed.csv`) still has some of them.
+
+What keeps the values good (`src/benchgap/sources/`):
+
+- **Names** are matched exactly or through reviewed tables (`aliases/`), never by likeness. A new
+  model is created on the day a source has it, if its name is clear and an independent source has it on
+  two benchmarks, or on one and a second source knows it. All other names wait in the report.
+- **Measurements** are not mixed: another version, harness, subset or unit is another benchmark. A source
+  adds scores to a board it does not run only if those both have agree.
+- **Changes** are checked against the source's last good rows: lost boards, moved scores, another unit,
+  a changed license. What fails keeps its last good rows, the other sources go on, and the run
+  is marked failed after the load. A score withdrawn by its source leaves the site.
+- **Freshness**: the run fails if a source had no good fetch for 14 days or nothing changed for 7.
+
+The branch [`data`](https://github.com/hollorol/benchgap/tree/data) has the sources' rows, what each
+load changed (`sources/changes/`) and the last run's report, with the names and boards that wait for
+a person. Measured scores can be wrong at their source, and a maker's own numbers are often
+higher than an independent run's: the tiers are there to tell them apart.
 
 ## Citation
 
@@ -408,6 +463,6 @@ Research Square preprint. https://doi.org/10.21203/rs.3.rs-11552635/v1
 
 ## License
 
-The code is licensed under the [MIT License](LICENSE). The benchmark data is
-from BenchLM.ai under CC BY-NC 4.0 and remains under its terms; the MIT
-License covers only the code.
+The code is licensed under the [MIT License](LICENSE), which does not cover the
+benchmark data: each source's scores remain under its own license, most of them BenchLM.ai's under
+CC BY-NC 4.0 (no commercial use). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

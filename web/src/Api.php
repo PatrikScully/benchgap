@@ -20,8 +20,6 @@ final class Api
     public const SITE_URL = 'https://benchgap.net';
     private const URL = self::SITE_URL . '/api/' . self::VERSION;
     private const REPO_URL = 'https://github.com/hollorol/benchgap';
-    private const DATA_NOTICE = 'Measured scores: data from BenchLM.ai (https://benchlm.ai/data), CC BY-NC 4.0'
-        . ' (https://creativecommons.org/licenses/by-nc/4.0/); estimates are benchgap\'s additions. The benchgap code is MIT-licensed.';
     // the endpoints, relative to the base URL, by name
     public const ENDPOINTS = [
         'search' => 'search',
@@ -40,6 +38,7 @@ final class Api
     private const CSV_COLUMNS = [
         'model', 'model_name', 'provider', 'benchmark', 'benchmark_label', 'capability',
         'score', 'source', 'confidence', 'error_pp', 'extrapolated', 'method', 'inputs',
+        'data_source', 'license', 'source_url', 'retrieved_at', 'tier',   // new columns go last
     ];
 
     private readonly array $data;   // the snapshot, narrowed to what the site shows
@@ -53,6 +52,8 @@ final class Api
     // the snapshot's scores by benchmark, model and univariate mapping id; made into API objects only
     // as they are sent (score()): all of them at once take more memory than the server gives a request
     private array $scoresBy = ['benchmark' => [], 'model' => [], 'mapping' => []];
+    private array $sources;         // the data sources (Snapshot::sources), by id
+    private string $dataNotice;
     private array $about;           // fields every JSON document carries
 
     public function __construct(array $data)
@@ -84,6 +85,12 @@ final class Api
         $data['scores'] = $scores;
         $this->data = $data;
         $meta = $data['meta'];
+        $this->sources = array_column($meta['sources'] ?? [], null, 'id');
+        $this->dataNotice = 'Measured scores: ' . implode('; ', array_map(fn ($s) => "data from {$s['name']} ({$s['url']}), {$s['license']} ({$s['license_url']})"
+            . ($s['frozen'] ? ", as of {$s['frozen']}" : ", retrieved {$s['retrieved_at']}") . ', modified',
+            // BenchLM, whose terms are the strictest, first
+            array_intersect_key($this->sources, ['benchlm' => 1]) + $this->sources))
+            . '. Each score names its own source and license. Estimates are benchgap\'s additions. The benchgap code is MIT-licensed.';
         $this->about = [
             'api_version' => self::VERSION,
             'generated_at' => $meta['generated_at'],
@@ -102,7 +109,8 @@ final class Api
             'search' => $this->searchUsage(),
             'openapi' => self::URL . '/openapi.json',
             'source_code' => self::REPO_URL,
-            'data_notice' => self::DATA_NOTICE,
+            'data_notice' => $this->dataNotice,
+            'data_sources' => array_values($this->sources),
             'endpoints' => self::ENDPOINTS,
             'confidence_levels' => $this->data['meta']['confidence_levels'],
             'quality_gate' => $this->data['meta']['quality_gate'],
@@ -366,6 +374,7 @@ final class Api
                 isset($e['extrapolated']) ? ($e['extrapolated'] ? 'True' : 'False') : '',
                 $e['method'] ?? '',
                 implode(';', array_map(fn ($i) => "{$i['benchmark']}={$i['score']}", $e['inputs'] ?? [])),
+                $s['provenance']['source'] ?? '', $s['provenance']['license'] ?? '', $s['provenance']['url'] ?? '', $s['provenance']['retrieved_at'] ?? '', $s['provenance']['tier'] ?? '',
             ], escape: '');
         }
         rewind($out);
@@ -431,7 +440,7 @@ final class Api
     /** a search's answer for the model, the benchmark or both it found */
     private function searchFound(?array $m, ?array $b, int $limit): array
     {
-        $about = ['units' => self::SEARCH_UNITS, 'data_retrieved_at' => $this->about['data_retrieved_at'], 'data_notice' => self::DATA_NOTICE];
+        $about = ['units' => self::SEARCH_UNITS, 'data_retrieved_at' => $this->about['data_retrieved_at'], 'data_notice' => $this->dataNotice];
         $hint = fn (string $p) => "Add &$p= (a row's $p) for one score, with an estimate's reasons and the measured scores it came from.";
         if ($m !== null && $b !== null) {
             $s = $this->scoreOf($m['id'], $b['id']);
@@ -636,6 +645,7 @@ final class Api
         $out = ['score' => $score['score'], 'source' => $score['source'], 'confidence' => $e['confidence'] ?? null, 'error_pp' => $e['error_pp'] ?? null];
         if ($full) {
             $out += [
+                'provenance' => $score['provenance'],
                 'reasons' => $e['reasons'] ?? null,
                 'from' => $e === null ? null
                     : array_map(fn ($f) => ['benchmark' => $this->bench[$f['b']]['label'], 'score' => $f['v']], $s['via']['from']),
@@ -713,7 +723,10 @@ final class Api
             'source_url' => $b['source_url'],
             'description' => $b['description'],
             'n_measured' => $b['n_measured'],
+            'n_archived' => $b['n_archived'] ?? 0,
             'n_estimated' => $b['n_estimated'],
+            'retrieved_at' => $b['retrieved_at'] ?? null,
+            'status' => $b['status'] ?? null,
             'listed' => $b['listed'],
             'url' => self::URL . '/benchmarks/' . self::keyPath($b['key']) . '.json',
             'page' => self::SITE_URL . '/b/' . self::keyPath($b['key']),
@@ -729,6 +742,7 @@ final class Api
             'provider_name' => $this->data['meta']['providers'][$m['provider']] ?? $m['provider'],
             'n_measured' => $m['n_measured'],
             'n_estimated' => $m['n_estimated'],
+            'retrieved_at' => $m['retrieved_at'] ?? null,
             'listed' => $m['listed'],
             'url' => self::URL . "/models/{$m['slug']}.json",
             'page' => self::SITE_URL . '/model/' . rawurlencode($m['slug']),
@@ -743,6 +757,7 @@ final class Api
             'score' => $s['v'],
             'source' => $s['s'] === 'm' ? 'measured' : 'estimated',
             'estimate' => null,
+            'provenance' => $this->provenance($s),
         ];
         if ($s['s'] === 'e') {
             $uni = $s['via']['kind'] === 'uni';
@@ -763,6 +778,21 @@ final class Api
             ];
         }
         return $out;
+    }
+
+    /** Where a measured score is from, under which license and how good it is; null for an estimate (benchgap's own). */
+    private function provenance(array $s): ?array
+    {
+        $d = $this->sources[$s['d'] ?? ''] ?? null;
+        return $d === null ? null : [
+            'source' => $d['id'],
+            'name' => $d['name'],
+            'url' => $s['u'] ?? $this->bench[$s['b']]['source_url'] ?? $d['url'],
+            'license' => $d['license'],
+            'license_url' => $d['license_url'],
+            'retrieved_at' => $s['t'] ?? null,
+            'tier' => $s['q'] ?? $d['tier'],
+        ];
     }
 
     private function mappingObject(array $m, bool $withPoints = false): array

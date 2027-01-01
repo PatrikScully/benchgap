@@ -853,14 +853,22 @@ table.list { width: 100%; border-collapse: collapse; font-size: .86rem; }
 .eqn { font: .86rem var(--mono); background: var(--paper-2); padding: .55rem .8rem; border-radius: 8px; overflow-x: auto; white-space: nowrap; }
 
 /* --- method page ---------------------------------------------------------- */
-.prose { max-width: 70ch; }
+.prose > * { max-width: 43.75rem; }   /* a readable line; the sources table takes the page's width */
+.prose > .src-table { max-width: none; }
 .prose p, .prose li { color: var(--ink-2); }
 .prose h2 { font-family: var(--serif); font-size: 1.9rem; margin: 2.2rem 0 .5rem; }
 .prose code, .list td code, .section > p code { font: .85em var(--mono); background: var(--paper-2); padding: .06rem .32rem; border-radius: 4px; }
 .prose .formula { font: 1rem var(--mono); background: var(--card); border: 1px solid var(--rule); border-radius: 8px; padding: .8rem 1rem; overflow-x: auto; }
+/* the data sources (method page): wider than the text, so it scrolls in its box */
+.src-table { overflow-x: auto; margin: .8rem 0; }
+.src-table table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.src-table td, .src-table th { border-bottom: 1px solid var(--rule); padding: .5rem .6rem; text-align: left; vertical-align: top; white-space: nowrap; }
+.src-table td:nth-child(1), .src-table td:nth-child(6), .src-table td:nth-child(7), .src-table td:last-child { white-space: normal; }
+.src-table td:nth-child(6), .src-table td:nth-child(7) { min-width: 7.5rem; }
+.src-table td:last-child { min-width: 17rem; }
 .tier-table { width: 100%; border-collapse: collapse; margin: .8rem 0; font-size: .9rem; }
 .tier-table td, .tier-table th { border-bottom: 1px solid var(--rule); padding: .55rem .5rem; text-align: left; vertical-align: top; }
-.tier-table th { font: 600 .68rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border-bottom-color: var(--ink); }
+.src-table th, .tier-table th { font: 600 .68rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border-bottom-color: var(--ink); }
 .jump { display: none; }
 @media (max-width: 960px) {
   /* wrapped, not scrolled: every section of the page is in sight */

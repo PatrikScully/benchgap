@@ -17,9 +17,13 @@ namespace Benchgap;
  */
 final class Pages
 {
+    // SOURCES_NOTE, assets/js/pages/method.js
+    private const SOURCES_NOTE = 'Independent: measured by a third party or by the benchmark\'s owner. Vendor-reported: published by the model\'s maker. '
+        . 'Archived: no longer updated. Where there are several scores of one model on one benchmark, the best of these in this order is shown, '
+        . 'except that an archived score is replaced only on a benchmark that its source still updates.';
     private const ABOUT = 'benchgap is an LLM benchmark leaderboard that fills in the missing scores. Most models are only '
         . 'ever run on a handful of benchmarks, so benchgap calibrates benchmarks against each other on the models '
-        . 'measured on both, then estimates each missing score with its cross-validated error and a confidence level. '
+        . 'measured on both, then estimates each missing score with its expected error and a confidence level. '
         . 'Measured and estimated scores are always marked apart.';
     private const HOME_TITLE = 'LLM Benchmark Leaderboard with Estimated Scores';
     private const HOME_DESCRIPTION = "LLM benchmark scores: measured where available, estimated where missing, with every estimate's error and confidence.";
@@ -80,7 +84,7 @@ final class Pages
         $set('meta[property="og:url"]', 'content', $url);
         $dataset = $doc->getElementById('ld-dataset');
         $dataset->textContent = json_encode(
-            json_decode($dataset->textContent, true) + ['dateModified' => $this->index['generated_at']],
+            json_decode($dataset->textContent, true) + ['dateModified' => $this->index['generated_at'], 'isBasedOn' => array_column($this->index['data_sources'], 'url')],
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT
         );
         $doc->getElementById('data-date')->textContent = $this->date;
@@ -209,7 +213,7 @@ final class Pages
         $table = $this->table(['#', 'Model', 'Score', 'Source'], $rows);
         $about = $b['description'] ? '<p class="board-about">' . self::esc($b['description']) . '</p>' : '';
         $lead = $about . '<p class="lede">' . self::esc($this->benchmarkLead($b, $scores)) . '</p>';
-        $source = $b['source_url'] ? '<p>Measured scores: <a href="' . self::esc($b['source_url']) . '">' . self::esc(self::host($b['source_url'])) . '</a>.</p>' : '';
+        $source = $this->boardSources($b, $scores);
         $all = '<section class="section"><h2 class="h2">All leaderboards</h2>' . $this->benchmarkList() . '</section>';
         if ($home) {
             return $this->result(self::HOME_TITLE, self::HOME_DESCRIPTION, '/',
@@ -221,6 +225,21 @@ final class Pages
             "{$b['label']} leaderboard: {$b['n_measured']} measured and {$b['n_estimated']} estimated LLM scores, each estimate with its error and confidence.",
             '/b/' . Api::keyPath($key),
             $this->header($this->capabilities[$b['capability']] ?? $b['capability'], "{$b['label']} leaderboard", $lead . $source) . $table . $all);
+    }
+
+    /** the sources of a leaderboard's measured scores (sources, assets/js/pages/board.js), and whether it is still updated */
+    private function boardSources(array $b, array $scores): string
+    {
+        $sources = array_column($this->index['data_sources'], null, 'id');
+        $urls = [];     // by source: its page of the board, or the source itself where each score has its own
+        foreach (array_filter(array_column($scores, 'provenance')) as ['source' => $id, 'url' => $url]) {
+            $urls[$id] = ($urls[$id] ?? $url) === $url ? $url : $sources[$id]['url'];
+        }
+        $links = array_map(fn ($id, $url) => '<a href="' . self::esc($url) . '">' . self::esc($sources[$id]['name']) . '</a> ('
+            . self::esc($sources[$id]['license']) . ($sources[$id]['frozen'] ? ", frozen {$sources[$id]['frozen']}" : '') . ')', array_keys($urls), $urls);
+        return $links ? '<p>Measured scores: ' . implode(', ', $links) . '.'
+            . ($b['status'] === 'archived' ? " No longer updated: as of {$b['retrieved_at']}."
+                : ($b['n_archived'] ? " {$b['n_archived']} of these {$b['n_measured']} scores are no longer updated." : '')) . '</p>' : '';
     }
 
     public function model(string $slug): ?array
@@ -480,7 +499,22 @@ final class Pages
         return $this->result('How missing benchmark scores are estimated',
             'How benchgap estimates missing LLM benchmark scores: calibration curves, multivariate mappings, leave-one-out validation and confidence levels.', '/method',
             $this->header('Method', 'How the gaps are filled, and when not to trust it', '<p class="lede">' . self::esc(self::ABOUT) . '</p>')
-            . '<ul>' . implode('', array_map(fn ($item) => "<li>$item</li>", $this->rules())) . '</ul>');
+            . '<ul>' . implode('', array_map(fn ($item) => "<li>$item</li>", $this->rules())) . '</ul>' . $this->sourcesSection());
+    }
+
+    /** The data sources: licenses, credits, what was changed, and how fresh each is (sourcesTable, assets/js/pages/method.js) */
+    private function sourcesSection(): string
+    {
+        $a = fn (string $url, string $text) => '<a href="' . self::esc($url) . '" rel="noopener" target="_blank">' . self::esc($text) . '</a>';
+        return '<section class="section"><h2 class="h2" id="sources">Data sources and licenses</h2><p>' . self::esc(self::SOURCES_NOTE) . '</p>'
+            . $this->table(['Source', 'Quality', 'Scores', 'Retrieved', 'Last change', 'Newest model', 'License', 'Credit and changes'], array_map(fn ($s) => [
+                $a($s['url'], $s['name']), self::esc($s['tier']), $s['n_measured'],
+                $s['frozen'] ? "frozen {$s['frozen']}" : ($s['fetched'] ?? $s['retrieved_at'] ?? '—'),
+                $s['changed'] ?? '—',
+                isset($s['newest_model']) ? self::esc($this->models[$s['newest_model']]['name'] ?? $s['newest_model']) . ($s['newest_release'] ? ", {$s['newest_release']}" : '') : '—',
+                $a($s['license_url'], $s['license']),
+                self::esc(rtrim($s['attribution'], '.') . ". Modified: {$s['changes']}"),
+            ], $this->index['data_sources'])) . '</section>';
     }
 
     public function publications(): array
@@ -597,7 +631,7 @@ final class Pages
     private const RELATED_WORK = [
         '<b>Capability gating.</b> A factor model imputes between any two benchmarks. benchgap calibrates only within a capability group, so a model never evaluated on vision keeps that gap instead of inheriting an estimate from text benchmarks.',
         '<b>No estimate recursion.</b> Every input to an estimate is a measured score; an estimate never feeds another estimate. A factor model completes a matrix that already contains its own outputs.',
-        '<b>Per-cell error.</b> Each estimate carries its own leave-one-out error and confidence level, and a pair whose best curve still fits poorly keeps no mapping at all. The papers above report one aggregate error over held-out cells.',
+        '<b>Per-cell error.</b> Each estimate carries its own expected error and confidence level, and a pair whose best curve still fits poorly keeps no mapping at all. The papers above report one aggregate error over held-out cells.',
         '<b>The shared limit.</b> As How Benchmark Prediction from Fewer Data Misses the Mark shows, every method in this line misestimates models unlike its calibration set. Confidence levels flag the known risk factors - extrapolation, small fits, weak R² - but nothing here detects a genuinely novel model.',
     ];
 
@@ -667,17 +701,21 @@ final class Pages
     {
         $c = $this->index['counts'];
         $t = $c['confidence'];
+        $frozen = array_filter(array_column($this->index['data_sources'], 'frozen'));
         return "As of {$this->date}: {$c['models']} models, {$c['benchmarks']} benchmark versions, {$c['measured']} measured and "
             . "{$c['estimated']} estimated scores ({$t['high']} high, {$t['medium']} medium and {$t['low']} low confidence). "
             . 'Measured scores come from public leaderboards (harnesses: ' . implode(', ', $this->index['harnesses']) . '), '
-            . 'as collected by BenchLM.ai (https://benchlm.ai/data, CC BY-NC 4.0); the estimates are benchgap\'s.';
+            . 'as collected by ' . implode(', ', array_map(fn ($s) => "{$s['name']} ({$s['url']}, {$s['license']}" . ($s['frozen'] ? ", frozen at {$s['frozen']}" : '') . ')', $this->index['data_sources']))
+            . '; the estimates are benchgap\'s.' . ($frozen ? " {$c['archived']} of the {$c['measured']} measured scores are no longer updated: they are from a copy frozen on "
+                . implode(' and ', $frozen) . ', or from benchmarks closed since.' : '');
     }
 
     /** the leaderboard's lede (benchLead, assets/js/pages/board.js), from its scores (highest first) */
     private function benchmarkLead(array $b, array $scores): string
     {
         $top = array_values(array_filter($scores, fn ($s) => $s['source'] === 'measured'))[0] ?? null;
-        $lead = $top ? "As of {$this->date}, the highest measured score on {$b['label']} is " . self::pct($top['score']) . '% by '
+        // the day of that score, not of the newest one: it may be from the copy that is no longer updated
+        $lead = $top ? 'As of ' . ($top['provenance']['retrieved_at'] ?? $b['retrieved_at'] ?? $this->date) . ", the highest measured score on {$b['label']} is " . self::pct($top['score']) . '% by '
             . $this->models[$top['model']]['name'] . '.' : '';
         $n = $b['n_estimated'];
         if ($n) {
@@ -690,8 +728,17 @@ final class Pages
     /** the model page's lede (modelLead, assets/js/pages/model.js) */
     private function modelLead(array $m): string
     {
-        return "As of {$this->date}, {$m['name']} ({$m['provider_name']}) has measured scores on {$m['n_measured']} benchmark"
+        return 'As of ' . ($m['retrieved_at'] ?? $this->date) . ", {$m['name']} ({$m['provider_name']}) has measured scores on {$m['n_measured']} benchmark"
             . ($m['n_measured'] === 1 ? '' : 's') . ($m['n_estimated'] ? " and estimated scores on {$m['n_estimated']} more" : '') . '.';
+    }
+
+    /** how the ± is made (as method.js says it) */
+    private static function statedError(): string
+    {
+        return sprintf('The ± is set so that about 68%% of real scores are within it: ± = %s · √(error² + %s²) · (1 + %s / models), where error is the '
+            . 'calibration\'s cross-validated error in percentage points and models is how many it was fitted on. That error alone is too small, most of all for a fit on few models: '
+            . 'when 60 models were removed and everything was refitted, 58%% of 1,749 real scores were within it. Some misses are still much larger than the ±.',
+            StatedError::SCALE, StatedError::FLOOR_PP, StatedError::FEW_MODELS);
     }
 
     /** the method in brief (HTML list items) */
@@ -702,14 +749,15 @@ final class Pages
         $rules = [
             'Measured scores come from public evaluation leaderboards and are never altered; each benchmark is calibrated only against benchmarks of the same capability.',
             "For every ordered pair of benchmarks with at least {$g['min_pairs']} models measured on both, {$g['n_candidates']} monotone curves are fitted "
-                . 'and the rising one with the lowest leave-one-out cross-validated error is kept (a falling fit is an overfit to too few models, never a calibration). That error, in percentage points, is the ± shown with every estimate.',
+                . 'and the rising one with the lowest leave-one-out cross-validated error is kept (a falling fit is an overfit to too few models, never a calibration). The ± shown with every estimate is made from that error.',
+            self::statedError(),
             "A pair keeps no calibration unless its best curve reaches R² ≥ {$g['min_r2']} and an error of at most {$g['max_loo_pp']} pp; such gaps stay empty.",
             'A missing score is estimated from the best calibration out of a benchmark the model was measured on, if its score there lies within one training-range width of the scores the calibration was fitted on; further out the gap stays empty. Estimates are never used to make further estimates.',
             'Several same-capability benchmarks may be combined into a multivariate mapping: an elastic net with non-negative coefficients whose lasso zeroes the useless sources or a greedy forward search finds the features, '
                 . 'and then a linear fit and a multivariate Michaelis–Menten curve compete. It is stored only if it passes the gate and beats the target\'s best single calibration, '
                 . 'and preferred for a model measured on all of its sources - a model missing one source falls back to the univariate path.',
             'Cross-domain predictability and the multivariate view are analyses only: no estimate crosses a capability.',
-            "Confidence: <b>high</b> for an error up to {$r['high_max_pp']} pp, <b>medium</b> up to {$r['medium_max_pp']} pp, <b>low</b> above; "
+            "Confidence: <b>high</b> for a cross-validated error (not the ± shown) up to {$r['high_max_pp']} pp, <b>medium</b> up to {$r['medium_max_pp']} pp, <b>low</b> above; "
                 . "extrapolation, a fit on fewer than {$r['min_reliable_n']} models or R² below {$r['min_informative_r2']} each lower it by one level.",
             'The harness tax (see <a href="/harness-tax">/harness-tax</a>) measures how much harnesses disagree about the same models on the same benchmark, from measured scores only; '
                 . 'it never feeds the estimates, and it is why each of them holds for its source harness\'s evaluation setup only.',
@@ -722,7 +770,7 @@ final class Pages
             $rules[] = sprintf(
                 'The whole pipeline is validated end to end: masking measured scores and refitting everything, estimates fill about %d%% of masked cells at about %.1f pp mean absolute error '
                     . '(%d%% lower than a matrix-completion baseline on the same cells); the confidence levels are correctly ordered (%.1f / %.1f / %.1f pp realized MAE for high/medium/low), '
-                    . 'though the ± labels understate the realized RMSE by roughly 40–70%%; reweighted to the published mix, a published estimate should be expected to carry about %.1f pp MAE (%.1f pp RMSE).',
+                    . 'though the calibrations\' own cross-validated errors understate the realized RMSE by roughly 40–70%%, so the ± shown is usually wider; reweighted to the published mix, a published estimate should be expected to carry about %.1f pp MAE (%.1f pp RMSE).',
                 100 * $h['random_coverage'][0],
                 $h['random_mae_pp'][0],
                 (int) round($h['pipeline_vs_svd2_pct']),
@@ -910,11 +958,5 @@ final class Pages
     private static function esc(string|int|float $s): string
     {
         return htmlspecialchars((string) $s, ENT_QUOTES);
-    }
-
-    /** The site a URL points to, for link text: "https://benchlm.ai/benchmarks/x" -> "benchlm.ai". */
-    private static function host(string $url): string
-    {
-        return preg_replace('/^www\./', '', parse_url($url, PHP_URL_HOST) ?: $url);
     }
 }

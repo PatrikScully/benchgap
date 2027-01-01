@@ -1,13 +1,27 @@
-# Rebuild benchgap.net's data from BenchLM every day, or by hand from the
-# Actions tab / `gh workflow run update-data.yml`.
+# Rebuild benchgap.net's data every day, or by hand from the Actions tab /
+# `gh workflow run update-data.yml`.
 #
-# Downloads BenchLM's newest results, recomputes every calibration and
-# estimate, and replaces all of the site's data on the server in one swap
+# Fetches every source of measured scores (src/benchgap/sources.json), checks each
+# against its last good rows, merges them onto the frozen baseline, recomputes every
+# calibration and estimate, and replaces all of the site's data on the server in one swap
 # (scripts/load_database.sh): visitors never see a half-loaded site, and every
 # page, the API and llms.txt show the new data and dates right away.
+#
+# When something is wrong (src/benchgap/sources/run.py):
+# - a source, or one of its boards, fails or looks wrong: its last good rows are used, the
+#   data is loaded, and then the run is marked failed;
+# - every source fails, the baseline is not complete, or the result has clearly fewer scores
+#   than the last load: nothing is loaded, and the site stays as it is.
+# A change that is real but too big for the checks is accepted once, by hand:
+#   gh workflow run update-data.yml -f accept_source=epoch
+#
+# What a run leaves for the next is in the branch 'data' (scripts/data_branch.sh), so the job
+# can write to the repository. The boards of Artificial Analysis are read back from the site
+# itself and never committed.
+#
 # Fits whose training data did not change since the last run come from the fit
-# cache (identical results), so a normal day takes a minute or two instead of
-# the ~2 hours of a cold build (most of it the fits across capabilities); a run cut
+# cache (identical results), so a normal day takes a few minutes instead of
+# the hours of a cold build (most of it the fits across capabilities); a run cut
 # off midway keeps the fits it finished, and the next one carries on from them.
 # Repository secrets: SSH_HOST, SSH_USER, SSH_PASSWORD.
 name: Update the data
@@ -16,6 +30,13 @@ on:
   schedule:
     - cron: "23 5 * * *"  # daily, 05:23 UTC
   workflow_dispatch:
+    inputs:
+      accept_source:
+        description: "Accept a change of this source (its id) that is too big for the checks, once"
+        type: string
+      accept_merged:
+        description: "Load the data even if it has clearly fewer scores than the last load, once"
+        type: boolean
 
 # one update at a time; never cut one off halfway through loading
 concurrency:
@@ -23,17 +44,17 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write     # the branch 'data' only
 
 env:
   PYTHONWARNINGS: ignore
-  # the server's SSH host key: the job refuses any other
+# the server's SSH host key: the job refuses any other
   HOST_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIAAIvuWmvxKADGHRtm69C8x1WFRCW+b0Tr1kL7aX+mx
 
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v7
 
@@ -47,10 +68,9 @@ jobs:
       - name: Install benchgap
         run: uv venv --python 3.12 && uv pip install . -c constraints.txt
 
-      - name: Download BenchLM's results
-        run: .venv/bin/python scripts/build_seed.py --fetch
-
-      # the newest run's fits; results of another fitting version (cache.VERSION) are not reused
+      # What earlier runs left comes first, before any step that can fail: a cache that no run
+      # reads for 7 days is deleted. Here the newest run's fits; results of another fitting
+      # version (cache.VERSION) are not reused
       - name: Restore the fit cache
         uses: actions/cache/restore@v4
         with:
@@ -58,16 +78,58 @@ jobs:
           key: fit-cache-${{ github.run_id }}
           restore-keys: fit-cache-
 
+      # the whole of it is only here: the data branch leaves out what may not be in git
+      - name: Restore the harness-tax history
+        uses: actions/cache/restore@v4
+        with:
+          path: data/harness_tax_history.jsonl
+          key: harness-tax-history-${{ github.run_id }}
+          restore-keys: harness-tax-history-
+
+      # the last good copy of the boards that may not be in git: they never change
+      - name: Restore the carried boards
+        id: carried
+        uses: actions/cache/restore@v4
+        with:
+          path: data/carried
+          key: carried-boards-2026-12-31
+
+      - name: Restore the sources' last good rows
+        run: bash scripts/data_branch.sh restore
+
+      # fails only if the baseline is not complete or no source could be read
+      - name: Fetch the sources
+        timeout-minutes: 45
+        env:
+          ACCEPT_SOURCE: ${{ inputs.accept_source }}
+        run: .venv/bin/benchgap sources fetch ${ACCEPT_SOURCE:+--accept "$ACCEPT_SOURCE"}
+
+      - name: Save the carried boards
+        if: steps.carried.outputs.cache-hit != 'true' && hashFiles('data/carried/*.gz') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: data/carried
+          key: carried-boards-2026-12-31
+
+      - name: Merge them onto the baseline
+        run: |
+          .venv/bin/benchgap sources merge --report "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+
       # the steps' timeouts add up to less than the job's, so the fit cache is still saved
       - name: Compute every calibration and estimate
-        timeout-minutes: 60
+        timeout-minutes: 100
+        env:
+          ACCEPT_MERGED: ${{ inputs.accept_merged && '--accept-merged' || '' }}
         run: |
+          set -o pipefail
           bg() { .venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" "$@"; }
           bg init
           bg ingest
           bg fit --cache .fit-cache | tail -1
           bg multifit --cache .fit-cache | tail -1
           bg gapfill | tail -1
+          bg sources check ${ACCEPT_MERGED:+"$ACCEPT_MERGED"}
 
       # for the cross-domain view only (no estimate uses it): if it fails or runs out of
       # time, the data is loaded without it, and the next run carries on from its fits
@@ -83,19 +145,11 @@ jobs:
         continue-on-error: true
         run: timeout -k 1m 42m .venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" crossmultifit --cache .fit-cache
 
-      # the harness-tax analysis (measured scores only; never used for estimates):
-      # pairs, metrics and the audit queue into the database (exported with it),
-      # plus the append-only history, which the cache carries between runs
-      - name: Restore the harness-tax history
-        uses: actions/cache/restore@v4
-        with:
-          path: data/harness_tax_history.jsonl
-          key: harness-tax-history-${{ github.run_id }}
-          restore-keys: harness-tax-history-
-
-      # a registered benchmark that BenchLM dropped or renamed costs its own family that one
-      # version: the rest is measured and loaded, and the step fails. The step cannot fail the
-      # run here (the data must load), so the run is failed after the load, at the end
+      # the harness-tax analysis (measured scores only; never used for estimates): pairs,
+      # metrics and the audit queue into the database (exported with it), plus the append-only
+      # history. A registered benchmark that is not in the data any more, or was renamed, costs its
+      # own family that one version: the rest is measured and loaded, and the step fails. The step
+      # cannot fail the run here (the data must load), so the run is failed after the load, at the end
       - name: Measure the harness tax
         id: harness_tax
         continue-on-error: true
@@ -138,6 +192,7 @@ jobs:
           key: fit-cache-${{ github.run_id }}
 
       - name: Load it on the server
+        id: load
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
@@ -153,9 +208,34 @@ jobs:
             "$SSH_USER@$SSH_HOST" "bash -c $(printf %q "$(cat scripts/load_database.sh)")" \
             < "$RUNNER_TEMP/benchgap.sql.gz"
 
+      # the first request after a load makes the site's data, which takes seconds: not a visitor's
+      - name: Open the site once
+        continue-on-error: true
+        run: curl --fail --silent --show-error --max-time 120 --output /dev/null https://benchgap.net/data/site.json
+
+      # only what was loaded: the change log and the next run's checks compare with the site
+      - name: Save the sources' last good rows
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          .venv/bin/benchgap sources loaded
+          bash scripts/data_branch.sh save "$RUNNER_TEMP/report.md"
+
       # the data is loaded by now; a failed run is what GitHub sends a notification about
+      - name: Fail the run if a source failed, is stale, or none has changed for days
+        if: always() && steps.load.outcome == 'success'
+        run: |
+          if ! out=$(.venv/bin/benchgap sources status 2>&1); then
+            sed 's/^error: /::error title=Sources::/' <<< "$out"
+            exit 1
+          fi
+          echo "$out"
+
       - name: Fail the run if the harness tax was incomplete
-        if: steps.harness_tax.outcome == 'failure'
+        if: always() && steps.load.outcome == 'success' && steps.harness_tax.outcome == 'failure'
         run: |
           echo "::error title=Harness tax incomplete::see the 'Measure the harness tax' step; the rest of the data was loaded"
           exit 1

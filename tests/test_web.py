@@ -23,6 +23,9 @@ import pytest
 
 from benchgap import fit, gapfill, report
 from benchgap.fitting import CANDIDATES
+from benchgap.sources import publish
+from benchgap.sources.identity import PROVIDERS
+from benchgap.stated_error import StatedError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 PHP = shutil.which("php")
@@ -100,6 +103,15 @@ def test_front_end_modules_name_each_function_once():
         assert not {n for n in names if names.count(n) > 1}, path
 
 
+def test_front_end_modules_import_what_they_use():
+    # a name of core.js used without its import stops the page that uses it, and only in a browser
+    for path in (WEB / "assets" / "js" / "pages").glob("*.js"):
+        text = path.read_text()
+        imported = {n.strip() for names in re.findall(r"^import \{(.*?)\} from", text, re.M | re.S) for n in names.split(",")}
+        for name in ("D", "ix"):
+            assert not re.search(rf"(?<![\w$.]){name}\.\w", text) or name in imported, (path, name)
+
+
 def test_backend_sql_runs_on_mysql():
     # the tests run the backend on SQLite, benchgap.net on MySQL: SQL that only SQLite knows
     # passes here and breaks every page there (COLLATE NOCASE did)
@@ -121,6 +133,29 @@ def test_reliability_tiers():
     assert json.loads(cases[0])[1] == [] and len(json.loads(cases[6])[1]) == 4
 
 
+def test_stated_error():
+    """The ± shown: wider than the fit's own error where that is lucky, and the same as the removal test's."""
+    cases = [(0.005, 5), (0.04, 20), (0.04, 80), (0.10, 50), (0.0, 5), (0.15, 400)]
+    got = json.loads(php(f"echo json_encode(array_map(fn ($c) => Benchgap\\StatedError::of(...$c), {json.dumps(cases)}));"))
+    assert got == pytest.approx([StatedError.of(*c) for c in cases])
+    assert [round(x * 100, 1) for x in got[:4]] == [2.8, 4.6, 4.0, 9.6]     # the table in StatedError.php
+    assert php("echo json_encode(Benchgap\\StatedError::of(null, 9));") == "null"
+
+
+def test_estimates_show_the_stated_error_and_keep_their_level(server):
+    data, checked = get_json(server, "/data/benchgap.json"), 0
+    gate = data["meta"]["confidence_levels"]
+    loo = {m["id"]: m["loo"] for m in data["mappings"]}
+    for s in data["scores"]:
+        if s["s"] == "e" and s["via"]["kind"] == "uni":
+            raw = loo[s["via"]["mapping"]]
+            assert s["sd"] == pytest.approx(StatedError.of(raw, s["via"]["n"]), abs=2e-6)
+            if not s["x"] and s["via"]["n"] >= gate["min_reliable_n"] and not any("variance" in w for w in s["why"]):
+                assert s["tier"] == ("high" if raw * 100 <= gate["high_max_pp"] else "medium" if raw * 100 <= gate["medium_max_pp"] else "low")
+                checked += 1
+    assert checked
+
+
 def test_provider():
     names = ["Claude Opus 5.5 (max with fallback)", "GPT-6 Astra (high)", "o3", "Gemini 3 Flash", "Inkling (xhigh)"]
     out = php(f"foreach ({json.dumps(names)} as $n) echo Benchgap\\Snapshot::provider($n), ' ';")
@@ -130,13 +165,17 @@ def test_provider():
 def test_settings_match_the_method():
     meta = json.loads(php(
         "echo json_encode(['gate' => Benchgap\\Snapshot::QUALITY_GATE, 'reach' => Benchgap\\Snapshot::REACH, 'dense' => Benchgap\\Snapshot::DENSE,"
-        " 'caps' => array_keys(Benchgap\\Snapshot::CAPABILITY_LABELS), 'curves' => array_keys(Benchgap\\Curves::EQUATIONS)]);"
+        " 'caps' => array_keys(Benchgap\\Snapshot::CAPABILITY_LABELS), 'curves' => array_keys(Benchgap\\Curves::EQUATIONS),"
+        " 'listed' => Benchgap\\Snapshot::LISTED,"
+        " 'providers' => (new ReflectionClassConstant('Benchgap\\Snapshot', 'PROVIDERS'))->getValue()]);"
     ))
     assert meta["gate"] == {"min_pairs": fit.MIN_PAIRS, "min_r2": fit.MIN_R2, "max_loo_pp": pytest.approx(fit.MAX_LOO_RMSE * 100)}
     assert meta["reach"] == gapfill.REACH
     assert meta["dense"] == {"min_models": report.DEFAULT_MIN_MODELS, "min_benchmarks": report.DEFAULT_MIN_BENCHMARKS}
     assert meta["caps"] == report.CAPABILITY_ORDER
     assert meta["curves"] == list(CANDIDATES)
+    assert meta["listed"] == {"min_estimated": publish.MIN_ESTIMATED, "min_models": publish.MIN_LISTED}
+    assert [(pattern.strip("/"), p) for pattern, (p, _) in meta["providers"].items()] == PROVIDERS
 
 
 def test_curves_match_python():
@@ -284,9 +323,9 @@ def test_page_data_slices_the_site_data(server):
     # expected to win against every other model with a standing, from a Bradley-Terry fit over the
     # duels on the listed benchmarks (every two models with a score there, measured or estimated;
     # a tie is half a win each) - and the benchmarks it stands on measured, and the frontier, the
-    # strongest tenth of dense models. A model measured only off the main field (the largest set of
-    # benchmarks linked by 5+ dense models measured on both) has none, as has one measured on no
-    # listed benchmark and estimated only off it
+    # strongest tenth of dense models. A model measured mostly off the main field (the largest set of
+    # benchmarks linked by 5+ dense models measured on both, and half of the smaller one's) has none,
+    # as has one measured on no listed benchmark and estimated mostly off it
     by_bench, on, scored = {}, {}, {}
     for s in scores:
         if s["b"] not in listed:
@@ -304,6 +343,7 @@ def test_page_data_slices_the_site_data(server):
                 links.setdefault(x, {}).setdefault(y, 0)
                 links[x][y] += 1
     every = set().union(*on_dense.values())
+    size = {b: sum(b in bs for bs in on_dense.values()) for b in every}
     main, seen = set(), set()
     for b in sorted(every):
         if b in seen:
@@ -313,11 +353,11 @@ def test_page_data_slices_the_site_data(server):
             x = stack.pop()
             if x not in field:
                 field.add(x)
-                stack += [y for y, n in links.get(x, {}).items() if n >= 5]
+                stack += [y for y, n in links.get(x, {}).items() if n >= 5 and n >= min(size[x], size[y]) / 2]
         seen |= field
         main = max(main, field, key=len)
     off_field = every - main
-    standing = sorted(m for m in scored if not set(on.get(m) or scored[m]) <= off_field)
+    standing = sorted(m for m in scored if 2 * len(set(on.get(m) or scored[m]) & off_field) <= len(on.get(m) or scored[m]))
     at = {m: i for i, m in enumerate(standing)}
     wins = np.zeros((len(standing), len(standing)))   # [i, j]: the duels i won against j
     for field in by_bench.values():

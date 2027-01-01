@@ -1,7 +1,7 @@
 /* The tooltip on every score (and on any element with data-tiptext): hovered or focused on a
  * desktop, a sheet from the bottom on touch screens. */
 import { html, render, nothing } from "./vendor/lit-html.js";
-import { $, ix, pct, load, scoreUrl, remember, methodLabel, benchLabel, benchHref, mappingHref } from "./core.js";
+import { $, D, ix, pct, load, scoreUrl, remember, methodLabel, benchLabel, benchHref, mappingHref } from "./core.js";
 
 const tip = $("#tip");
 
@@ -29,11 +29,12 @@ function describeEstimate(s, link) {
     : html`<div class="t-note">Low cross-validated error, inside the fitted range.</div>`;
   return html`${head}<div class="t-v"><i>≈ ${pct(s.v)}%</i> <span class="t-note">± ${pct(s.sd)} pp</span></div><div>Estimated from ${sourceList(s, link)} via ${methodLabel(s.method)}, fitted on ${s.via.n} models measured on both.</div>${why}<div class="t-note">Not a measured score.</div>`;
 }
-const HARNESSES = { "artificial-analysis": "Artificial Analysis", "vals-ai": "Vals AI" };
+const HARNESSES = { "artificial-analysis": "Artificial Analysis", "vals-ai": "Vals AI", "epoch-ai": "Epoch AI" };
 const harnessNote = (b) => HARNESSES[b.harness] ? `Run by ${HARNESSES[b.harness]}.` : "A published result.";
 function describeMeasured(s, link) {
+  const from = D.meta.sources.find((d) => d.id === s.d);   // (not on a matrix cell)
   const b = ix.bench.get(s.b);
-  return html`<div class="t-h">${b.label} · measured</div>${link ? modelLine(s) : nothing}<div class="t-v">${pct(s.v)}%</div><div class="t-note">${harnessNote(b)}</div>`;
+  return html`<div class="t-h">${b.label} · measured</div>${link ? modelLine(s) : nothing}<div class="t-v">${pct(s.v)}%</div><div class="t-note">${harnessNote(b)}${from ? ` Data: ${from.name}, ${from.license}, ${s.q || from.tier}, retrieved ${s.t}.` : ""}</div>`;
 }
 
 let tipEl = null;        // element the tooltip currently describes

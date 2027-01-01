@@ -211,7 +211,7 @@ def test_multifit_drops_stale_multi_mappings(writable_db):
 
 CSV_FIELDS = [
     "model_slug", "model_name", "release", "benchmark", "version", "label", "featured",
-    "capability", "unit", "harness", "score", "source_url", "retrieved_at",
+    "capability", "unit", "harness", "score", "source_url", "retrieved_at", "data_source",
 ]
 SYNTH_FEATURES = {"synth-f1", "synth-f2"}
 
@@ -230,6 +230,7 @@ def _write_seed(path: Path) -> None:
             benchmark=benchmark, version="current", label=benchmark, featured="0",
             capability="synth", unit="fraction", harness="artificial-analysis",
             score=round(float(score), 4), source_url="https://example.com", retrieved_at="2026-01-01",
+            data_source="benchlm",
         ))
 
     for i in range(30):  # measured on all four benchmarks

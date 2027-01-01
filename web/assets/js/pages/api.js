@@ -1,6 +1,6 @@
 /* The public API's documentation (api/v1/), with a live "Try it" panel. */
 import { html, nothing, guard } from "../vendor/lit-html.js";
-import { REPO_URL, ix, $, pct, byCapability, capLabel, capOf, benchLabel, setMeta, show } from "../core.js";
+import { REPO_URL, D, ix, $, pct, byCapability, capLabel, capOf, benchLabel, setMeta, show } from "../core.js";
 import { pageHead, codeBox, copyButton, seg } from "../ui.js";
 
 const API_BASE = new URL("/api/v1/", location.origin).href;
@@ -26,10 +26,11 @@ const API_FIELDS = {
     ["score", "number", "Fraction in [0, 1]. Multiply by 100 for percent."],
     ["source", '"measured" | "estimated"', "Measured scores come from a public leaderboard; estimates are predictions."],
     ["estimate", "Estimate | null", "Present only for estimated scores."],
+    ["provenance", "object | null", html`Where a measured score is from: <code>source</code>, <code>name</code>, <code>url</code> (its own page), <code>license</code>, <code>license_url</code>, <code>retrieved_at</code> and <code>tier</code>: independent, vendor-reported or archived (no longer updated). Null for estimates.`],
   ],
   Estimate: [
     ["confidence", '"high" | "medium" | "low"', html`Confidence level; see <a href="/method">Method</a> for the rules.`],
-    ["error_pp", "number", "Cross-validated error of the fit that made it, in percentage points (the ± on the site)."],
+    ["error_pp", "number", "Expected error, in percentage points (the ± on the site): about 68% of real scores are within it. Made from the fit's loo_rmse_pp and n_models, see the method page."],
     ["reasons", "string[]", "Why the confidence is not high; empty when it is."],
     ["extrapolated", "boolean", "An input score lies outside the range the fit was trained on (at most that range's width beyond it: further out no estimate is made)."],
     ["method, method_name", "string", html`Curve family, e.g. <code>mm_offset</code> / Michaelis–Menten + offset; multivariate fits end in <code>_mv</code>, e.g. <code>enet_mv</code> / elastic net.`],
@@ -41,7 +42,11 @@ const API_FIELDS = {
     ["key, name, version", "string", html`Stable identifier <code>name/version</code> and its parts.`],
     ["label", "string", "Display name, e.g. Terminal-Bench 4.0."],
     ["capability", "string", "Capability group; benchmarks are only calibrated within one."],
-    ["harness, source_url", "string", "Evaluation harness and the leaderboard the measured scores come from."],
+    ["harness", "string", "Evaluation harness of the measured scores."],
+    ["source_url", "string", "The page recorded first for this benchmark; each score's own is in its provenance."],
+    ["n_archived", "integer", "How many of the measured scores are no longer updated."],
+    ["status", '"live" | "reported" | "archived"', "live: an independent source updates it; reported: only model makers still add scores; archived: no longer updated."],
+    ["retrieved_at", "string | null", "When its newest measured score was retrieved."],
     ["n_measured, n_estimated", "integer", "Number of scores of each kind."],
     ["listed", "boolean", "Always true: the API holds the benchmarks the site lists (an estimate and at least 10 models)."],
     ["url, page", "string", "This resource in the API, and on the website."],
@@ -49,6 +54,7 @@ const API_FIELDS = {
   Model: [
     ["slug, name", "string", "Stable identifier and display name."],
     ["provider, provider_name", "string", html`e.g. <code>openai</code> / OpenAI.`],
+    ["retrieved_at", "string | null", "When its newest measured score was retrieved."],
     ["n_measured, n_estimated", "integer", "Number of scores of each kind."],
     ["listed", "boolean", "Always true: the API holds the models the site lists (a score on a listed benchmark)."],
     ["url, page", "string", "This resource in the API, and on the website."],
@@ -57,7 +63,7 @@ const API_FIELDS = {
     ["id", "integer", "Calibration id (changes when the data is refitted)."],
     ["from, to", "string", "Source and target benchmark keys."],
     ["method, method_name, equation", "string", "Selected curve and its fitted equation (x, y as fractions)."],
-    ["n_models, r2, rmse_pp, loo_rmse_pp", "number", html`Training size and fit quality; <code>loo_rmse_pp</code> becomes the estimates' <code>error_pp</code>.`],
+    ["n_models, r2, rmse_pp, loo_rmse_pp", "number", html`Training size and fit quality; the estimates' <code>error_pp</code> is made from <code>loo_rmse_pp</code> and <code>n_models</code>.`],
     ["n_estimates", "integer", "Estimates this calibration produced."],
     ["train_range", "[min, max]", "Source scores the curve was fitted on."],
     ["points, curve", "array", "Detail endpoint only: training points and the sampled curve."],
@@ -162,7 +168,7 @@ export function renderApi(data, arg, signal) {
   const tryItems = {
     "benchmarks/{name}/{version}.json": ix.benchesByCap.map(({ cap, benches }) => [cap.label, benches.map((b) => [b.key, b.label])]),
     "models/{slug}.json": [["", ix.listedModels.map((m) => [m.slug, m.name])]],
-    "mappings/{id}.json": capGroups(data.mappings, (m) => capOf(m.from), (m) => [String(m.id), `${benchLabel(m.from)} → ${benchLabel(m.to)} (±${pct(m.loo)} pp)`]),
+    "mappings/{id}.json": capGroups(data.mappings, (m) => capOf(m.from), (m) => [String(m.id), `${benchLabel(m.from)} → ${benchLabel(m.to)} (cross-validated error ${pct(m.loo)} pp)`]),
     "harness-tax/{family_id}.json": capGroups(data.families, (f) => f.capability, (f) => [f.family_id, f.label]),
     // the search's examples, as their query strings
     search: [["", data.search.map(([what, url]) => [new URL(url).search, what])]],
@@ -285,9 +291,9 @@ export function renderApi(data, arg, signal) {
           <li><b>Errors:</b> an unknown benchmark, model, mapping or harness-tax family is an HTTP 404, with a small JSON body.</li>
         </ul>
         <h2>Using the data</h2>
-        <p>The measured scores are data from <a href="https://benchlm.ai/data" rel="noopener" target="_blank">BenchLM.ai</a>,
-        licensed under <a href="https://creativecommons.org/licenses/by-nc/4.0/" rel="noopener" target="_blank">CC BY-NC 4.0</a>
-        (non-commercial use, with credit); the estimates are benchgap's additions. Check those terms before republishing scores.
+        <p>Each measured score names its source and license in <code>provenance</code>:
+        ${D.meta.sources.map((s, i) => html`${i ? ", " : ""}<a href="${s.url}" rel="noopener" target="_blank">${s.name}</a> (<a href="${s.license_url}" rel="noopener" target="_blank">${s.license}</a>)`)}
+        (<a href="/method#sources">what was changed in each</a>). CC BY-NC means non-commercial use, with credit; the estimates are benchgap's additions. Check those terms before republishing scores.
         Estimates are model-based predictions: if you show them, show them as estimates, ideally with
         <code>error_pp</code> and <code>confidence</code>, and link back to benchgap.</p>
         <p>The benchgap code is <a href="${REPO_URL}/blob/main/LICENSE" target="_blank" rel="noopener">MIT-licensed</a>.

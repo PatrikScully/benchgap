@@ -1,0 +1,270 @@
+209|artificial-analysis|AA-HLE|knowledge
+205|artificial-analysis|AA-LCR|long-context
+201|artificial-analysis|CritPt|knowledge
+190|artificial-analysis|Artificial Analysis Intelligence Index|knowledge
+188|artificial-analysis|AA-Omniscience Accuracy|knowledge
+187|artificial-analysis|AA-GPQA Diamond|knowledge
+145|published|GPQA|knowledge
+139|published|τ²-bench results|agentic-tool
+136|artificial-analysis|AA-IFBench|instruction-following
+127|artificial-analysis|GDPval-AA|agentic-tool
+123|published|Gert Labs|agentic-tool
+117|published|SWE-bench Verified|coding
+116|artificial-analysis|AA-MMMU-Pro|vision
+109|artificial-analysis|AA-SciCode|coding
+109|published|Decision Index Full Score|general
+109|published|Decision Index Arts|general
+109|published|Decision Index Knowledge|general
+109|published|Decision Index Language|general
+109|published|Decision Index Tools|general
+109|published|Decision Index Retrieval|general
+97|published|Chess Puzzles|general
+93|artificial-analysis|AA Coding Index|coding
+93|vals-ai|Vals LiveCodeBench|coding
+93|published|NYT Connections|general
+91|vals-ai|Vals MMLU-Pro|knowledge
+90|vals-ai|Vals GPQA Diamond|knowledge
+89|published|Terminal-Bench 2.1|agentic-terminal
+89|published|GPQA Diamond|knowledge
+89|published|JevBench 1.4|knowledge
+87|published|Mystery Game Puzzles|general
+84|published|SWE-bench Pro|coding
+81|published|FrontierMath v2 (Tiers 1-3)|math
+77|published|HLE|knowledge
+73|vals-ai|Vals SWE-bench|coding
+73|published|MMLU-Pro|knowledge
+69|published|DeepSWE|coding
+69|published|IFEval|instruction-following
+68|vals-ai|Terminal-Bench 2.1 (Vals AI)|agentic-terminal
+68|published|FrontierMath v2 (Tier 4)|math
+66|artificial-analysis|AA Agentic Index|agentic-tool
+63|published|BrowseComp|agentic-tool
+63|published|SWE Multilingual|multilingual
+60|published|Terminal-Bench 4.1|agentic-terminal
+59|published|MMMU-Pro|vision
+59|published|StealthMark|general
+57|published|LiveCodeBench v6|coding
+57|published|IFBench|instruction-following
+56|published|HLE w/o tools|knowledge
+55|published|MazeBench|agentic-tool
+53|published|MCP Atlas|agentic-tool
+52|published|Furniture Assembly|general
+50|published|CharXiv|vision
+49|published|AIME 2025|math
+49|published|ARC-AGI-2|knowledge
+47|published|MirrorCode|general
+44|published|ARC-AGI-1|knowledge
+42|published|Terminal-Bench 2.0|agentic-terminal
+42|published|Claw-Eval|agentic-tool
+41|published|ParseBench-1|vision
+40|published|Vibe Code Bench|coding
+40|published|EBR-bench|general
+39|published|Bug Hunt Bench|coding
+37|published|HLE w/ tools|agentic-tool
+37|published|JobBench|agentic-tool
+37|published|FrontierCode 2.0|coding
+37|published|NL2Repo|coding
+36|published|OSWorld-Verified|agentic-tool
+35|published|SciCode|coding
+35|published|MMLU|knowledge
+34|published|AIME26|math
+33|published|AutomationBench|agentic-tool
+32|published|τ³-bench results|agentic-tool
+32|published|MMMU|vision
+32|artificial-analysis|Artificial Analysis Decision Index|general
+31|published|Terminal-Bench 4.0|agentic-terminal
+31|artificial-analysis|GDP.pdf|agentic-tool
+30|artificial-analysis|AA AutomationBench|agentic-tool
+30|published|FrontierSWE v2|coding
+29|published|CWE-bench|agentic-tool
+29|published|CyberGym|agentic-tool
+29|published|MATH-500|math
+29|published|MLCR-AA|long-context
+29|published|BabaIsBench|general
+29|published|FrontierPhysics|general
+28|published|AIME 2024|math
+27|published|APEX-Agents-AA|agentic-tool
+27|published|MKA|agentic-tool
+27|published|HMMT Feb 2026|math
+27|published|ARC-AGI-3|knowledge
+27|published|FACTS Multimodal|general
+26|artificial-analysis|AA-AnalystAgent|agentic-tool
+26|published|BFCL v4|agentic-tool
+26|published|PostTrainBench|coding
+26|published|ParseBench-2|vision
+26|published|AutomationBench 1.5|general
+25|published|DeepSearchQA|agentic-tool
+25|published|MathVision|vision
+25|published|LongBench v2|long-context
+25|published|INTERACT-Med|general
+24|artificial-analysis|AA EnterpriseOps-Gym|agentic-tool
+24|published|ExploitGym|agentic-tool
+24|published|OSWorld 2.0|agentic-tool
+23|artificial-analysis|AA Terminal-Bench 4.0|agentic-terminal
+23|artificial-analysis|Terminal-Bench Hard|agentic-terminal
+23|artificial-analysis|AA ITBench|agentic-tool
+23|published|Toolathlon-Verified|agentic-tool
+23|published|cursorBench41|coding
+23|published|ProgramBench|coding
+23|published|VulcanBench Frontier v4|coding
+22|published|CWE-Bench-AA|agentic-tool
+22|published|CyberGym-E2E-AA|agentic-tool
+22|published|DeepsecBench-AA|agentic-tool
+22|published|Toolathlon|agentic-tool
+22|published|HealthBench Professional|knowledge
+22|published|ScreenSpot Pro|vision
+22|published|FailureSensorIQ|general
+21|published|AA Cyber Index|agentic-tool
+21|artificial-analysis|AA Tau3 Banking|agentic-tool
+21|published|Agents' Last Exam|agentic-tool
+21|published|CursorBench 4.0|coding
+21|published|SuperGPQA|knowledge
+21|published|DAYJOB|general
+21|published|DAYJOB Healthcare|general
+21|published|SkillsBench official leaderboard (BenchFlow)|general
+20|artificial-analysis|AA Terminal-Bench 2.1|agentic-terminal
+20|artificial-analysis|AA-CalendarBench|agentic-tool
+20|published|MaxxBench|general
+20|published|SpireClimb|general
+19|published|ResearchClawBench|agentic-tool
+19|published|MMLU-Redux|knowledge
+19|published|ERQA|vision
+19|published|RealWorldQA|vision
+19|artificial-analysis|HLE-MultiChoice (Decision Index)|general
+19|artificial-analysis|Artificial Analysis Decision Index v1.0|general
+19|artificial-analysis|When2Call (Decision Index)|general
+19|artificial-analysis|WildGuardTest (Decision Index)|general
+19|published|ExploitBench V8 Bench|general
+18|published|Terminal-Bench-Science 0.1|agentic-terminal
+18|published|ApprenticeBench|agentic-tool
+18|published|Hermes Bench|agentic-tool
+18|published|Hermes Index|agentic-tool
+18|published|CursorBench 3.2|coding
+18|published|CharXiv w/o tools|vision
+18|published|SimpleVQA|vision
+18|published|BinaryAudit|general
+18|published|RSI-Exam 1.0|general
+17|published|FrontierCode 1.1 Main|coding
+17|published|ORGWorld|general
+16|published|WideResearch|agentic-tool
+16|published|React Native Evals|coding
+16|published|MMLU-ProX|multilingual
+16|published|OfficeQA Pro|vision
+16|published|VideoMMMU|vision
+16|published|CompileBench|general
+16|published|Humanity's First Exam (HFE)|general
+16|published|SEC-Bench Pro|general
+15|published|PostTrainBench v1.1|coding
+15|published|HMMT Feb 2025|math
+15|published|MMMLU|knowledge
+15|published|SimpleQA|knowledge
+14|published|APEX-Agents|agentic-tool
+14|published|OSWorld 2.1|agentic-tool
+14|published|LiveCodeBench|coding
+14|published|VulcanBench v3|coding
+14|artificial-analysis|AA MMLU-Pro|knowledge
+14|published|ARC-AGI-3 Provider Adapter|knowledge
+14|published|V*|vision
+14|published|MRCRv2|long-context
+14|published|RoboDeliberator|general
+13|published|Terminal-Bench 3.0|agentic-terminal
+13|published|VITA-Bench|agentic-tool
+13|artificial-analysis|AA LiveCodeBench|coding
+13|published|OpenHarmony Bench v1.0|coding
+13|published|PostTrainBench v1|coding
+13|published|SWE-Rebench|coding
+13|published|HealthBench Hard|knowledge
+13|published|Chartography (no tools)|vision
+13|published|ExperienceReaderBench|general
+13|published|OTelBench|general
+12|artificial-analysis|AA Harvey LAB v1.0|agentic-tool
+12|published|CWE-bench v1|agentic-tool
+12|published|HMMT Nov 2025|math
+12|published|C-Eval|knowledge
+12|published|INCLUDE|multilingual
+12|published|BabyVision|vision
+12|published|ExtractBench Pro|vision
+12|published|Video-MME (with subtitle)|vision
+12|published|Dream-Folding-Bench|general
+12|published|Flutter Bench|general
+12|published|FrontierDrugBench|general
+11|published|OSWorld 2.1 Offline|agentic-tool
+11|published|ScarfBench|coding
+11|published|OmniDocBench 1.5|vision
+11|published|ZeroBench|vision
+11|published|CoworkerBench|general
+11|published|ExploitBench PLUS|general
+11|published|ORCA-bench|general
+10|published|Harvey LAB-AA v1.1|agentic-tool
+10|published|DRACO|agentic-tool
+10|published|Finance Agent v2|agentic-tool
+10|published|PinchBench|agentic-tool
+10|published|QwenClawBench|agentic-tool
+10|published|Apex|math
+10|published|IMOAnswerBench|math
+10|published|MMAnswerBench|math
+10|published|HealthBench Professional (raw)|knowledge
+10|published|Chartography (tools)|vision
+10|published|CountBench|vision
+10|published|MLVU (M-Avg)|vision
+10|published|MMMU-Pro w/ Python|vision
+10|published|RefCOCO (avg)|vision
+10|published|CADAgentBench|general
+10|published|FrontierML|general
+10|published|BenchCAD 2.1 Core (Kaggle)|general
+9|published|LiveCodeBench Pro|coding
+9|published|SWE-Marathon|coding
+9|published|STEMBench|knowledge
+9|published|BabyVision w/ Python|vision
+9|published|OCRBench V2|vision
+9|published|Video-MME (w/o subtitle)|vision
+9|published|ExploitBench Internal Port|general
+9|published|Robots' Last Exam|general
+9|published|RudderBench|general
+8|published|SkillsBench|agentic-tool
+8|published|FrontierCode 1.1 Extended|coding
+8|published|SWE-Atlas Codebase QnA|coding
+8|published|BBH|knowledge
+8|published|HealthBench (raw)|knowledge
+8|published|HealthBench (length-adjusted)|knowledge
+8|published|AI2D_TEST|vision
+8|published|CC-OCR|vision
+8|published|MedXpertQA (MM)|vision
+8|published|MMVU|vision
+8|published|SWE-bench Multimodal|vision
+8|published|AgenticRL-Bench|general
+8|published|FrontierEcon|general
+8|published|ShellBench|general
+8|published|TypeSafe Workflow Evals|general
+7|published|DeepPlanning|agentic-tool
+7|published|LifeVal|agentic-tool
+7|published|CursorBench 3.1|coding
+7|published|OpenHarmony Bench v1.2|coding
+7|published|BioBasicsBench|knowledge
+7|published|LABBench2|knowledge
+7|published|NOVA-63|multilingual
+7|published|DynaMath|vision
+7|published|LVBench|vision
+7|published|ZeroBench w/ Python|vision
+7|published|BlenderWorld (text-only)|general
+7|published|Cookie-Bench|general
+7|published|DejaVuBench|general
+7|published|AI4Sci-Bench|general
+6|published|HealthBench Professional (length-adjusted, Artificial Analysis)|knowledge
+6|published|HealthBench Professional (raw, Artificial Analysis)|knowledge
+6|published|BioMysteryBench (human-difficult)|knowledge
+6|published|HLE-Verified|knowledge
+6|published|MedXpertQA (Text)|knowledge
+6|published|MMLU-Pro (Arcee)|knowledge
+6|published|PolyMath|multilingual
+6|published|BenchCAD Vision2Code (tools)|vision
+6|published|MathVision w/ Python|vision
+6|published|PerceptionBench|vision
+6|published|We-Math|vision
+6|published|MMLongBench-Doc|long-context
+6|published|Physics First Exam|general
+5|published|MCP-Tasks|agentic-tool
+5|published|BioMysteryBench (human-solvable)|knowledge
+5|published|MAXIFE|multilingual
+5|published|BenchCAD Vision2Code (no tools)|vision
+5|published|OfficeQA|vision

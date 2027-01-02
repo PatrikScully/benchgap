@@ -4,8 +4,8 @@ The unit tests run on tiny synthetic databases with hand-computable numbers; the
 golden test (test_reference_run) checks the 2026-10-08 manual analysis's values
 against this machine's data/benchgap.db and skips itself where that file is absent
 (CI): the reference counts are lower bounds (the manual run read the size-capped
-public API), so overlap may only have grown, and a pair whose overlap has not
-drifted must reproduce its mean |delta| and tau.
+public API), so overlap may only have grown, and a database of that day must
+reproduce every pair's mean |delta| and tau.
 """
 from __future__ import annotations
 
@@ -102,6 +102,8 @@ def test_metrics_zero_overlap_is_a_row_of_nulls():
     ("mmlu-pro-arcee", "mmlu"),
     ("hlenotools", "hle"),
     ("hlewithtools", "hle"),
+    ("epoch-gpqa-diamond", "gpqadiamond"),
+    ("openrouter-gpqa-diamond", "gpqadiamond"),
 ])
 def test_normalize_name(name, base):
     assert normalize_name(name) == base
@@ -129,10 +131,15 @@ def test_auto_detection_finds_only_uncovered_groups(tmp_path):
         family("gpqa", "knowledge", "knowledge_tool_free",
                [("gpqa-diamond", "published", {"m1": 0.5}),
                 ("aa-gpqa-diamond", "artificial-analysis", {"m1": 0.5})]),
+        family("programbench", "coding", None,
+               [("programbench", "published", {"m1": 0.9}), ("vals-programbench", "vals-ai", {"m1": 0.1})]),
+        family("extractbench", "vision", None,
+               [("extractbench", "published", {"m1": 0.9}), ("extractbench-pro", "published", {"m1": 0.1})]),
     ]
     conn = make_db(tmp_path, fams)
     candidates = detect_families(conn, seed)
-    # gpqa-diamond is covered by the seed; only aa-foo/foo is new
+    # gpqa-diamond is covered by the seed; only aa-foo/foo is new; Vals' ProgramBench has another metric, and
+    # ExtractBench Pro other documents
     assert [c["family_id"] for c in candidates] == ["foo"]
     assert candidates[0]["status"] == "candidate" and candidates[0]["origin"] == "auto"
 
@@ -315,8 +322,9 @@ def test_history_appends_per_run(tmp_path):
 # --- the golden test against the 2026-10-08 manual run ------------------------------
 
 # the manual analysis of the public API, 2026-10-08: pair counts are lower bounds
-# (responses were size-capped), so a pair is checked tightly only where the overlap
-# has not grown since (data_retrieved drifts daily)
+# (responses were size-capped). Every pair is checked tightly on a database of that day;
+# in a newer one the scores themselves have changed, also where the models are the same
+REFERENCE_DAY = "2026-10-08"
 REFERENCE = [
     ("terminal-bench-2-1", "terminal-bench#terminal-bench-2-1", "vals-terminal-bench21", 29, 12.1, 0.512),
     ("terminal-bench-2-1", "vals-terminal-bench21", "aa-terminal-bench21", 11, 9.8, 0.873),
@@ -328,14 +336,32 @@ REFERENCE = [
 ]
 
 
+# BenchLM's names on the day of the manual run => the registry's (families.json), which followed its renames
+RENAMED = {
+    "terminalbench21": "terminal-bench#terminal-bench-2-1",
+    "terminal-bench-4": "terminal-bench",
+    "valslivecodebench": "vals-livecodebench",
+}
+
+
 @pytest.mark.skipif(not REAL_DB.exists(), reason="no local benchgap.db")
-def test_reference_run():
-    conn = connect(REAL_DB, readonly=True)
+def test_reference_run(tmp_path):
+    # on a copy: the analysis makes its tables, and a database of that day has the old names
+    conn = connect(tmp_path / "copy.db")
+    real = connect(REAL_DB, readonly=True)
+    real.backup(conn)
+    real.close()
+    names = {r[0] for r in conn.execute("SELECT name FROM benchmarks")}
+    for old, new in RENAMED.items():
+        if new not in names:
+            conn.execute("UPDATE benchmarks SET name = ? WHERE name = ?", (new, old))
+    conn.commit()
+    same_data = conn.execute("SELECT MAX(retrieved_at) FROM scores WHERE source = 'measured'").fetchone()[0] <= REFERENCE_DAY
     analysis = harness_tax.analyze(conn)
     by_pair = {(p["family_id"], p["a"]["name"], p["b"]["name"]): p for p in analysis["pairs"]}
     for family_id, a, b, ref_n, ref_mean, ref_tau in REFERENCE:
         p = by_pair[(family_id, a, b)]
         assert p["metrics"]["n"] >= ref_n, (family_id, a, b)
-        if p["metrics"]["n"] == ref_n:
+        if same_data:
             assert abs(p["metrics"]["mean_abs_pp"] - ref_mean) <= 1.5, (family_id, a, b)
             assert abs(p["metrics"]["kendall_tau"] - ref_tau) <= 0.05, (family_id, a, b)

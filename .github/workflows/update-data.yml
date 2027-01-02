@@ -1,21 +1,61 @@
-# Rebuild benchgap.net's data from BenchLM every day, or by hand from the
-# Actions tab / `gh workflow run update-data.yml`.
+# Rebuild benchgap.net's data every day, or by hand from the Actions tab /
+# `gh workflow run update-data.yml`.
 #
-# Downloads BenchLM's newest results, recomputes every calibration and
-# estimate, and replaces all of the site's data on the server in one swap
-# (scripts/load_database.sh): visitors never see a half-loaded site, and every
-# page, the API and llms.txt show the new data and dates right away.
-# Fits whose training data did not change since the last run come from the fit
-# cache (identical results), so a normal day takes a minute or two instead of
-# the ~2 hours of a cold build (most of it the fits across capabilities); a run cut
-# off midway keeps the fits it finished, and the next one carries on from them.
-# Repository secrets: SSH_HOST, SSH_USER, SSH_PASSWORD.
+#   prepare ─ fetch (a job per source) ─ merge ┬ fit (up to 16 machines) ─ build ─ rehearse ┬ publish ─ report
+#                                              └ accuracy ──────────────────────────────────┘
+#
+#   prepare   the sources' last good rows and the frozen baseline
+#   fetch     every source of measured scores (src/benchgap/sources.json), checked against its last good rows
+#   merge     them onto the baseline
+#   fit       the calibrations whose scores changed, split over machines (src/benchgap/shards.py)
+#   accuracy  removes models, estimates their known scores and measures how far off that is
+#   build     every calibration and estimate; then each is checked by another program (validate.py)
+#   rehearse  loads the data into a MySQL here, runs the site on it and compares every score it shows
+#   publish   replaces all of the site's data in one swap (scripts/load_database.sh), so that visitors
+#             never see a half-loaded site, and compares every score again, on benchgap.net
+#   report    the result; fails the run if anything was wrong, which GitHub sends a notification about
+#
+# When something is wrong (src/benchgap/sources/run.py):
+# - a source, or one of its boards, fails or looks wrong: its last good rows are used, the
+#   data is published, and then the run is marked failed;
+# - every source fails, the baseline is not complete, the result has clearly fewer scores than the last
+#   load, a number is not what it should be, or the estimates have become bad: nothing is published, and
+#   the site stays as it is;
+# - a machine is cut off or too slow: the build makes its fits. If that is too much for one day, the
+#   views across capabilities, which no estimate uses, are published without the missing fits, the run
+#   is marked failed, and the next one carries on from the fits made.
+# Any job can be run again from GitHub's page: what a job hands over has the attempt in its key, so that
+# the jobs after it never mix two attempts. 'publish' refuses if another run has published since.
+# A change that is real but too big for the checks is accepted once, by hand:
+#   gh workflow run update-data.yml -f accept_source=epoch
+# To try the whole run without publishing:
+#   gh workflow run update-data.yml -f dry_run=true
+#
+# What is kept where:
+# - the branch 'data': what a run leaves for the next (scripts/data_branch.sh);
+# - the Actions cache: the fits (a fit whose scores did not change is reused, with the same result), the
+#   harness tax's history, and what the jobs of a run hand over that holds scores of Artificial Analysis's
+#   boards. Those are never committed and never an artifact, which anyone could download. A pull request's
+#   workflow can read the cache too: the repository's setting for Actions has to ask for approval before
+#   a workflow of an outside contributor runs;
+# - artifacts, for a few days: the sources' rows and the new fits, which hold nothing of those scores.
+# Repository secrets, which only 'publish' sees: SSH_HOST, SSH_USER, SSH_PASSWORD.
 name: Update the data
 
 on:
   schedule:
     - cron: "23 5 * * *"  # daily, 05:23 UTC
   workflow_dispatch:
+    inputs:
+      accept_source:
+        description: "Accept a change of this source (its id) that is too big for the checks, once"
+        type: string
+      accept_merged:
+        description: "Load the data even if it has clearly fewer scores than the last load, once"
+        type: boolean
+      dry_run:
+        description: "Do everything but publish"
+        type: boolean
 
 # one update at a time; never cut one off halfway through loading
 concurrency:
@@ -27,81 +67,417 @@ permissions:
 
 env:
   PYTHONWARNINGS: ignore
-  # the server's SSH host key: the job refuses any other
-  HOST_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIAAIvuWmvxKADGHRtm69C8x1WFRCW+b0Tr1kL7aX+mx
+  # the fits run a process per core
+  OMP_NUM_THREADS: 1
+  OPENBLAS_NUM_THREADS: 1
+  # what merge and build hand over in the cache, which finds an entry only by the very same paths
+  MERGED_FILES: |
+    dist/scores.db
+    dist/report.md
+    data/seed/scores.csv
+    data/sources
+  BUILT_FILES: |
+    dist/scores.db
+    dist/report.md
+    dist/benchgap.sql.gz
+    data/sources
+    data/harness_tax_history.jsonl
+
+defaults:
+  run:
+    shell: bash     # (with pipefail)
 
 jobs:
-  update:
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 15
+    outputs:
+      sources: ${{ steps.list.outputs.sources }}
+      estimates: ${{ steps.list.outputs.estimates }}
+      tip: ${{ steps.list.outputs.tip }}
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
 
-      - uses: astral-sh/setup-uv@v6
+      # the last good copy of the boards that may not be in git: they never change
+      - name: Restore the carried boards
+        id: carried
+        uses: actions/cache/restore@v6
         with:
-          enable-cache: true
-          cache-dependency-glob: |
-            pyproject.toml
-            constraints.txt
+          path: data/carried/artificial-analysis.csv.gz
+          key: carried-boards-2026-12-31
 
-      - name: Install benchgap
-        run: uv venv --python 3.12 && uv pip install . -c constraints.txt
+      - name: Restore the sources' last good rows
+        run: |
+          tip=$(bash scripts/data_branch.sh tip)
+          echo "TIP=$tip" >> "$GITHUB_ENV"
+          bash scripts/data_branch.sh restore
 
-      - name: Download BenchLM's results
-        run: .venv/bin/python scripts/build_seed.py --fetch
+      # fails if the baseline is not complete: nothing can be built without it
+      - name: Get the boards carried over from the site
+        run: benchgap sources carry
 
-      # the newest run's fits; results of another fitting version (cache.VERSION) are not reused
-      - name: Restore the fit cache
-        uses: actions/cache/restore@v4
+      - name: Save the carried boards
+        if: steps.carried.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: data/carried/artificial-analysis.csv.gz
+          key: carried-boards-2026-12-31
+
+      - name: List the sources
+        id: list
+        env:
+          ACCEPT_SOURCE: ${{ inputs.accept_source }}
+        run: |
+          sources=$(benchgap sources list)
+          if [ -n "$ACCEPT_SOURCE" ] && ! jq -e --arg id "$ACCEPT_SOURCE" 'index($id)' <<< "$sources" > /dev/null; then
+            echo "::error title=No such source::accept_source is '$ACCEPT_SOURCE', not one of $sources"
+            exit 1
+          fi
+          date -u +%FT%TZ > data/prepared.txt     # (an artifact cannot be empty, as on the first run)
+          {
+            echo "sources=$sources"
+            echo "tip=$TIP"
+            echo "estimates=site-estimates-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          } >> "$GITHUB_OUTPUT"
+
+      # what the site says today, for 'merge' to hold new scores against
+      - uses: actions/cache/save@v6
+        with:
+          path: data/carried/estimates.csv.gz
+          key: ${{ steps.list.outputs.estimates }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: earlier-rows
+          path: |
+            data/sources
+            data/harness_tax_history.jsonl
+            data/prepared.txt
+          retention-days: 3
+
+  fetch:
+    name: fetch (${{ matrix.source }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    continue-on-error: true     # its last good rows are used
+    strategy:
+      fail-fast: false
+      matrix:
+        source: ${{ fromJSON(needs.prepare.outputs.sources) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: actions/cache/restore@v6
+        with:
+          path: data/carried/artificial-analysis.csv.gz
+          key: carried-boards-2026-12-31
+          fail-on-cache-miss: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: earlier-rows
+          path: data
+
+      - name: Fetch it
+        env:
+          SOURCE: ${{ matrix.source }}
+          ACCEPT_SOURCE: ${{ inputs.accept_source }}
+        run: |
+          accept=()
+          if [ "$ACCEPT_SOURCE" = "$SOURCE" ]; then accept=(--accept "$SOURCE"); fi
+          timeout -k 30s 20m benchgap sources fetch --only "$SOURCE" "${accept[@]}"
+
+      # in a directory with its name: a download of a single artifact has none of its own
+      - name: Gather its rows
+        if: always()
+        env:
+          SOURCE: ${{ matrix.source }}
+        run: |
+          mkdir -p "rows/$SOURCE"
+          for f in "$SOURCE.csv" "$SOURCE.models.csv" manifest.json seen.csv; do
+            if [ -f "data/sources/$f" ]; then cp "data/sources/$f" "rows/$SOURCE/"; fi
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: rows-${{ matrix.source }}
+          path: rows
+          if-no-files-found: ignore
+          retention-days: 3
+
+  merge:
+    needs: [prepare, fetch]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      key: ${{ steps.plan.outputs.key }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: actions/cache/restore@v6
+        with:
+          path: data/carried/artificial-analysis.csv.gz
+          key: carried-boards-2026-12-31
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v6
+        with:
+          path: data/carried/estimates.csv.gz
+          key: ${{ needs.prepare.outputs.estimates }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: earlier-rows
+          path: data
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: rows-*
+          path: fetched
+          merge-multiple: true
+
+      # fails only if no source could be read
+      - name: Put the sources together
+        run: |
+          mkdir -p fetched
+          benchgap sources collect fetched
+
+      - name: Merge them onto the baseline
+        run: |
+          mkdir -p dist
+          benchgap sources merge --report dist/report.md
+          cat dist/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      # the newest run's fits; those of another fitting version (cache.VERSION) are not reused
+      - uses: actions/cache/restore@v6
         with:
           path: .fit-cache
-          key: fit-cache-${{ github.run_id }}
+          key: fit-cache-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: fit-cache-
 
-      # the steps' timeouts add up to less than the job's, so the fit cache is still saved
-      - name: Compute every calibration and estimate
-        timeout-minutes: 60
+      - name: See which fits are missing
+        id: plan
         run: |
-          bg() { .venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" "$@"; }
-          bg init
-          bg ingest
+          mkdir -p .fit-cache
+          benchgap --db dist/scores.db init
+          benchgap --db dist/scores.db ingest | tail -1
+          shards=$(benchgap --db dist/scores.db shards plan --cache .fit-cache)
+          echo "$shards"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "key=merged-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      # the merged scores hold the carried boards: not an artifact
+      - uses: actions/cache/save@v6
+        with:
+          path: ${{ env.MERGED_FILES }}
+          key: ${{ steps.plan.outputs.key }}
+      # a save that fails only warns
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.MERGED_FILES }}
+          key: ${{ steps.plan.outputs.key }}
+          lookup-only: true
+          fail-on-cache-miss: true
+
+  # on a normal day the few new fits are made by 'build', and this is skipped
+  fit:
+    name: ${{ matrix.part.kind }} ${{ matrix.part.shard }}
+    needs: [prepare, merge]
+    if: ${{ !cancelled() && needs.merge.result == 'success' && needs.merge.outputs.shards != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    continue-on-error: true     # 'build' makes what is missing
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.merge.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.MERGED_FILES }}
+          key: ${{ needs.merge.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v6
+        with:
+          path: .fit-cache
+          key: fit-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fit-cache-
+
+      # stops by itself after an hour, with what it has
+      - name: Make the fits
+        id: fits
+        env:
+          KIND: ${{ matrix.part.kind }}
+          SHARD: ${{ matrix.part.shard }}
+        run: |
+          mkdir -p .fit-cache
+          name=$KIND-${SHARD%/*}
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          benchgap --db dist/scores.db shards fit "$KIND" "$SHARD" --cache .fit-cache --part "part/$name" --minutes 60
+
+      # a curve's numbers under a hash of its scores: less than the site shows of each calibration
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.fits.outputs.name != ''
+        with:
+          name: fits-${{ steps.fits.outputs.name }}
+          path: part
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # how good the estimates are for models the site has never seen: too slow is not bad, so only a
+  # finished test with a bad result keeps the data from being published
+  accuracy:
+    needs: [prepare, merge]
+    if: ${{ !cancelled() && needs.merge.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    outputs:
+      verdict: ${{ steps.test.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.MERGED_FILES }}
+          key: ${{ needs.merge.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v6
+        with:
+          path: .accuracy-cache
+          key: accuracy-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: accuracy-cache-
+      # a third of the fits are those of the build: the removed models have no part in them
+      - uses: actions/cache/restore@v6
+        with:
+          path: .fit-cache
+          key: fit-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fit-cache-
+
+      - name: Remove models and estimate their scores
+        id: test
+        run: |
+          mkdir -p .accuracy-cache
+          if [ -f .fit-cache/fit.json ]; then
+            rm -f .fit-cache/crossfit.json      # (no estimate uses these)
+            benchgap shards merge --cache .accuracy-cache .fit-cache
+          fi
+          code=0
+          # only its summary: the log is public, and the single scores are not all ours to show
+          timeout -k 1m 75m python scripts/model_removal_test.py --random 20 --released-since "$(date -u -d '180 days ago' +%F)" \
+            --cache .accuracy-cache --own-cache --summary "$GITHUB_STEP_SUMMARY" --check --quiet || code=$?
+          case $code in
+            0) echo "verdict=good" ;;
+            3) echo "verdict=bad" ;;
+            124|137) echo "verdict=unknown" ;;    # out of time: the next run carries on
+            *) echo "verdict=broken" ;;
+          esac >> "$GITHUB_OUTPUT"
+          exit "$code"
+
+      - uses: actions/cache/save@v6
+        if: always() && hashFiles('.accuracy-cache/*.json') != ''
+        with:
+          path: .accuracy-cache
+          key: accuracy-cache-${{ github.run_id }}-${{ github.run_attempt }}
+
+  build:
+    needs: [prepare, merge, fit]
+    if: ${{ !cancelled() && needs.merge.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240         # minutes, unless the 'fit' machines were lost
+    outputs:
+      harness_tax: ${{ steps.harness_tax.outcome }}
+      crossfit: ${{ steps.crossfit.outcome }}
+      crossmultifit: ${{ steps.crossmultifit.outcome }}
+      key: ${{ steps.write.outputs.key }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.MERGED_FILES }}
+          key: ${{ needs.merge.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v6
+        with:
+          path: .fit-cache
+          key: fit-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fit-cache-
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: fits-*
+          path: parts
+          merge-multiple: true
+
+      # saved at once: a build that is cut off does not lose the other machines' work
+      - name: Add the other machines' fits
+        run: |
+          mkdir -p .fit-cache parts
+          find parts -mindepth 1 -maxdepth 1 -type d -print0 | xargs -0 benchgap shards merge --cache .fit-cache
+
+      - name: Compute every calibration and estimate
+        timeout-minutes: 100
+        run: |
+          bg() { benchgap --db dist/scores.db "$@"; }
           bg fit --cache .fit-cache | tail -1
           bg multifit --cache .fit-cache | tail -1
           bg gapfill | tail -1
 
-      # for the cross-domain view only (no estimate uses it): if it fails or runs out of
-      # time, the data is loaded without it, and the next run carries on from its fits
+      # every score against the merged sources, and every estimate made again, without the code that made it
+      - name: Check every number
+        run: benchgap --db dist/scores.db validate | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # for the cross-domain view only (no estimate uses it). When its time is over it stores the pairs
+      # fitted so far and fails: 'report' says so, and the next run carries on from there
       - name: Fit across capabilities
-        timeout-minutes: 120
+        id: crossfit
+        timeout-minutes: 75
         continue-on-error: true
-        # stopped inside the step's limit: the step's own timeout left the fit running, holding
-        # the database, and every later step failed on it (2026-11-16)
-        run: timeout -k 1m 115m .venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" crossfit --cache .fit-cache
+        run: timeout -k 1m 73m benchgap --db dist/scores.db crossfit --cache .fit-cache --minutes 60 | tail -2
 
+      # its sources are ranked by the fits above, so it needs all of them
       - name: Fit each benchmark from several
-        timeout-minutes: 45
+        id: crossmultifit
+        if: steps.crossfit.outcome == 'success'
+        timeout-minutes: 32
         continue-on-error: true
-        run: timeout -k 1m 42m .venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" crossmultifit --cache .fit-cache
+        run: timeout -k 1m 30m benchgap --db dist/scores.db crossmultifit --cache .fit-cache | tail -2
 
-      # the harness-tax analysis (measured scores only; never used for estimates):
-      # pairs, metrics and the audit queue into the database (exported with it),
-      # plus the append-only history, which the cache carries between runs
-      - name: Restore the harness-tax history
-        uses: actions/cache/restore@v4
+      # also when a stage fails or runs out of time: the fits done so far are kept
+      - name: Save the fit cache
+        if: always() && hashFiles('.fit-cache/*.json') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: .fit-cache
+          key: fit-cache-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # the whole of it is only here: the data branch leaves out what may not be in git
+      - uses: actions/cache/restore@v6
         with:
           path: data/harness_tax_history.jsonl
-          key: harness-tax-history-${{ github.run_id }}
+          key: harness-tax-history-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: harness-tax-history-
+      - uses: actions/download-artifact@v8
+        with:
+          name: earlier-rows
+          path: earlier
 
-      # a registered benchmark that BenchLM dropped or renamed costs its own family that one
-      # version: the rest is measured and loaded, and the step fails. The step cannot fail the
-      # run here (the data must load), so the run is failed after the load, at the end
+      # the harness-tax analysis (measured scores only; never used for estimates): pairs,
+      # metrics and the audit queue into the database (exported with it), plus the append-only
+      # history. A registered benchmark that is not in the data any more, or was renamed, costs its
+      # own family that one version: the rest is measured and loaded, and the step fails. The step
+      # cannot fail the run here (the data must load), so 'report' does, at the end
       - name: Measure the harness tax
         id: harness_tax
         continue-on-error: true
         run: |
-          if out=$(.venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" harness-tax \
-              --output data/harness_tax.json --history data/harness_tax_history.jsonl 2>&1); then
+          # of the two copies of the history the longer one: it only ever grows
+          lines() { if [ -f "$1" ]; then wc -l < "$1"; else echo 0; fi; }
+          history=harness_tax_history.jsonl
+          if [ "$(lines earlier/$history)" -gt "$(lines data/$history)" ]; then cp earlier/$history data/$history; fi
+          if out=$(benchgap --db dist/scores.db harness-tax --output dist/harness_tax.json --history data/$history 2>&1); then
             echo "$out"
           else
             echo "$out"
@@ -111,31 +487,127 @@ jobs:
           # a rename that was followed loses nothing, but the registry should catch up
           grep '^registry: ' <<< "$out" | sed 's/^registry: /::warning title=Harness tax registry::/' || true
 
-      - name: Save the harness-tax history
-        if: always() && hashFiles('data/harness_tax_history.jsonl') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: data/harness_tax_history.jsonl
-          key: harness-tax-history-${{ github.run_id }}
+      # the end-to-end validation that the Method page shows (scripts/holdout_eval.py, run by hand):
+      # its results ship with the package
+      - name: Store the end-to-end validation
+        run: benchgap --db dist/scores.db holdout | tail -1
 
-      # the masked-holdout evaluation of the whole pipeline (the paper's validation):
-      # measured artifacts of a data snapshot, shipped with the package and re-stored
-      # after every rebuild so the site and the paper stay in sync
-      - name: Store the holdout evaluation
-        run: .venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" holdout
+      # (it also writes when each source was fetched into the database)
+      - name: Refuse a build with clearly fewer scores than the last load
+        env:
+          ACCEPT_MERGED: ${{ inputs.accept_merged && '--accept-merged' || '' }}
+        run: |
+          benchgap --db dist/scores.db sources check ${ACCEPT_MERGED:+"$ACCEPT_MERGED"}
 
       - name: Write the database
+        id: write
         run: |
-          .venv/bin/benchgap --db "$RUNNER_TEMP/benchgap.db" sql "$RUNNER_TEMP/benchgap.sql"
-          gzip -1 "$RUNNER_TEMP/benchgap.sql"
+          benchgap --db dist/scores.db sql dist/benchgap.sql
+          gzip -1 dist/benchgap.sql
+          ls -l dist
+          echo "key=built-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
-      # also when a later stage fails or runs out of time: the fits done so far are kept
-      - name: Save the fit cache
-        if: always() && hashFiles('.fit-cache/*.json') != ''
-        uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         with:
-          path: .fit-cache
-          key: fit-cache-${{ github.run_id }}
+          path: ${{ env.BUILT_FILES }}
+          key: ${{ steps.write.outputs.key }}
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.BUILT_FILES }}
+          key: ${{ steps.write.outputs.key }}
+          lookup-only: true
+          fail-on-cache-miss: true
+
+  rehearse:
+    needs: [prepare, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/composer
+          key: composer-${{ hashFiles('web/composer.lock') }}
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.BUILT_FILES }}
+          key: ${{ needs.build.outputs.key }}
+          fail-on-cache-miss: true
+
+      # the runner's own MySQL (root/root, as GitHub's image has it); loaded twice, as every
+      # load but the first replaces another
+      - name: Load the data into MySQL
+        run: |
+          sudo systemctl start mysql
+          export MYSQL_PWD=root
+          mysql -h 127.0.0.1 -u root -e "CREATE DATABASE benchgap CHARACTER SET utf8mb4"
+          for _ in 1 2; do gunzip -c dist/benchgap.sql.gz | mysql -h 127.0.0.1 -u root --default-character-set=utf8mb4 benchgap; done
+
+      - name: Run the site on it
+        run: |
+          composer install --no-dev --no-interaction --no-progress --working-dir web
+          cat > web/config.php <<'PHP'
+          <?php
+          return ['dsn' => 'mysql:host=127.0.0.1;dbname=benchgap;charset=utf8mb4', 'username' => 'root', 'password' => 'root'];
+          PHP
+          php -d memory_limit=256M -S 127.0.0.1:8080 -t web web/serve.php > dist/site.log 2>&1 &
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --output /dev/null http://127.0.0.1:8080/data/site.json
+
+      - name: Compare every score it shows
+        run: benchgap --db dist/scores.db verify-site http://127.0.0.1:8080 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Open every kind of page
+        run: |
+          for page in / /matrix /compare /calibration /multivariate /harness-tax /method /publications /api /method.md /index.md \
+              /llms.txt /llms-full.txt /sitemap.xml /data/matrix.json /data/compare.json /data/cross.json /data/harness-tax.json \
+              /api/v1/index.json /api/v1/scores.csv /api/v1/mappings.json; do
+            curl --fail --silent --show-error --max-time 60 --output /dev/null --write-out "%{http_code} %{time_total}s $page\n" "http://127.0.0.1:8080$page"
+          done
+
+      - name: Show the site's errors
+        if: failure()
+        run: |
+          grep -vE ' \[200\]: | Accepted$| Closing$' dist/site.log | tail -50
+
+  publish:
+    needs: [prepare, merge, accuracy, build, rehearse]
+    if: >-
+      ${{ !cancelled() && needs.rehearse.result == 'success' && needs.accuracy.outputs.verdict != 'bad'
+      && !inputs.dry_run && github.repository == 'hollorol/benchgap' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write     # the branch 'data' only
+    env:
+      # the server's SSH host key: the job refuses any other
+      HOST_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIAAIvuWmvxKADGHRtm69C8x1WFRCW+b0Tr1kL7aX+mx
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.BUILT_FILES }}
+          key: ${{ needs.build.outputs.key }}
+          fail-on-cache-miss: true
+
+      # an old run's job, started again, would put its old data back
+      - name: Check that no other run has published since
+        env:
+          BEFORE: ${{ needs.prepare.outputs.tip }}
+        run: |
+          now=$(bash scripts/data_branch.sh tip)
+          if [ "$now" != "$BEFORE" ]; then
+            git fetch --quiet --depth 1 origin refs/heads/data
+            if ! git log -1 --format=%B FETCH_HEAD | grep -qx "Run $GITHUB_RUN_ID"; then
+              echo "::error title=Not published::another run has published since this one began: run the workflow again from the start"
+              exit 1
+            fi
+          fi
 
       - name: Load it on the server
         env:
@@ -147,15 +619,91 @@ jobs:
           echo "$SSH_HOST $HOST_KEY" > "$RUNNER_TEMP/known_hosts"
           printf '#!/bin/sh\nprintf "%%s\\n" "$SSHPASS"\n' > "$RUNNER_TEMP/askpass"
           chmod 700 "$RUNNER_TEMP/askpass"
-          SSH_ASKPASS="$RUNNER_TEMP/askpass" SSH_ASKPASS_REQUIRE=force \
-            ssh -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o StrictHostKeyChecking=yes \
+          SSH_ASKPASS="$RUNNER_TEMP/askpass" SSH_ASKPASS_REQUIRE=force timeout -k 30s 12m \
+            ssh -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o StrictHostKeyChecking=yes \
             -o PubkeyAuthentication=no -o PreferredAuthentications=keyboard-interactive,password \
             "$SSH_USER@$SSH_HOST" "bash -c $(printf %q "$(cat scripts/load_database.sh)")" \
-            < "$RUNNER_TEMP/benchgap.sql.gz"
+            < dist/benchgap.sql.gz
 
-      # the data is loaded by now; a failed run is what GitHub sends a notification about
-      - name: Fail the run if the harness tax was incomplete
-        if: steps.harness_tax.outcome == 'failure'
+      # only what was loaded: the change log and the next run's checks compare with the site
+      - name: Save the sources' last good rows
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
-          echo "::error title=Harness tax incomplete::see the 'Measure the harness tax' step; the rest of the data was loaded"
-          exit 1
+          benchgap sources loaded
+          bash scripts/data_branch.sh save dist/report.md
+
+      - name: Save the harness-tax history
+        uses: actions/cache/save@v6
+        with:
+          path: data/harness_tax_history.jsonl
+          key: harness-tax-history-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # the first request after a load makes the site's data, which takes seconds: not a visitor's
+      - name: Open the site once
+        continue-on-error: true
+        run: curl --fail --silent --show-error --max-time 120 --output /dev/null https://benchgap.net/data/site.json
+
+      - name: Compare every score on benchgap.net
+        run: benchgap --db dist/scores.db verify-site https://benchgap.net | tee -a "$GITHUB_STEP_SUMMARY"
+
+  report:
+    needs: [prepare, fetch, merge, fit, accuracy, build, rehearse, publish]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: actions/cache/restore@v6
+        if: needs.merge.result == 'success'
+        with:
+          path: ${{ env.MERGED_FILES }}
+          key: ${{ needs.merge.outputs.key }}
+
+      - name: Fail the run if anything was wrong
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          PUBLISHES: ${{ !inputs.dry_run && github.repository == 'hollorol/benchgap' && github.ref == 'refs/heads/main' }}
+        run: |
+          bad=0
+          error() { echo "::error title=$1::$2"; bad=1; }
+          result() { jq -r --arg job "$1" '.[$job].result' <<< "$RESULTS"; }
+          output() { jq -r --arg job "$1" --arg name "$2" '.[$job].outputs[$name] // ""' <<< "$RESULTS"; }
+          {
+            echo "| stage | result |"; echo "| --- | --- |"
+            jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' <<< "$RESULTS"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          for job in prepare merge build rehearse; do
+            [ "$(result $job)" = success ] || error "Not published" "'$job': $(result $job)"
+          done
+          # skipped for a reason that is told here; anything else, as running out of time, is a failure
+          case "$PUBLISHES $(result publish)" in
+            "true success") ;;
+            "true skipped") [ $bad = 1 ] || [ "$(output accuracy verdict)" = bad ] || error "Not published" "'publish' was skipped" ;;
+            "true "*) error "Publishing failed" "'publish': $(result publish)" ;;
+            *) echo "::notice title=Not published::a dry run, or not the main branch of the main repository" ;;
+          esac
+          case "$(output accuracy verdict)" in
+            good) ;;
+            bad) error "The estimates have become bad" "see the 'accuracy' job; nothing is published" ;;
+            broken) error "The accuracy test does not run" "see the 'accuracy' job; the data was not held back for it" ;;
+            *) echo "::warning title=Accuracy::the test of the estimates did not finish" ;;
+          esac
+          if [ -f data/sources/manifest.json ]; then
+            if ! out=$(benchgap sources status 2>&1); then
+              sed 's/^error: /::error title=Sources::/' <<< "$out"
+              bad=1
+            else
+              echo "$out"
+            fi
+          fi
+          [ "$(output build harness_tax)" != failure ] || error "Harness tax incomplete" "see 'Measure the harness tax' in 'build'; the rest is complete"
+          if [ "$(result build)" = success ]; then
+            [ "$(output build crossfit)" = success ] || error "Cross-domain view incomplete" "its fits took too long; the next run carries on. The rest is complete"
+            [ "$(output build crossmultifit)" != failure ] || error "Multivariate view missing" "see 'Fit each benchmark from several' in 'build'"
+          fi
+          exit $bad

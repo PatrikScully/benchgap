@@ -1,0 +1,11 @@
+{
+ "note": "The names on τ-bench's leaderboard. Which model and mode was run was read on 2027-01-01 in the published conversations of these runs: those of Claude Opus 4.5 and 4.6 set an effort but have no thinking in any message, so they are the site's plain models; the three Grok were the reasoning endpoints, Grok 4.2 is grok-4.20-0309-reasoning; Qwen 3.8 Max is qwen3.8-max of August, though its file links to the preview.",
+ "accept": {
+  "Claude Opus 4.5": "claude-opus-4-5",
+  "Claude Opus 4.6": "claude-opus-4-6",
+  "Grok 4 fast": "grok-4-fast-reasoning",
+  "Grok 4.1 fast": "grok-4-1-fast-reasoning",
+  "Grok 4.2": "grok-4-20-beta",
+  "Qwen 3.8 Max": "qwen3-8-max"
+ }
+}

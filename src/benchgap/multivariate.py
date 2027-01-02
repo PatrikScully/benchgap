@@ -308,7 +308,8 @@ def loo_predictions(method: str, X, y, indices=None, params=None) -> list[float]
 def _training_set(
     conn: sqlite3.Connection, target_id: int, feature_ids: list[int]
 ) -> tuple[np.ndarray, np.ndarray, list[int]]:
-    """X (n x k), y (n), model ids - models measured on target and all features."""
+    """X (n x k), y (n), model ids - models measured on target and all features, in the order of their
+    scores (as fit._paired_scores)."""
     joins = ""
     wheres = ""
     args: list = []
@@ -325,6 +326,7 @@ def _training_set(
         + " WHERE 1=1" + wheres,
         [target_id] + args,
     ).fetchall()
+    rows.sort(key=lambda r: (r["y"], *(r[f"f{j}"] for j in range(len(feature_ids))), r["model_id"]))
     y = np.array([r["y"] for r in rows], dtype=float)
     X = np.array(
         [[r[f"f{j}"] for j in range(len(feature_ids))] for r in rows], dtype=float
@@ -394,7 +396,7 @@ def _capability_sources(target: dict) -> list[dict]:
         if shared < min_pairs:
             continue
         loo = singles.get(v["id"], (None, 0))[0]
-        ranked.append((loo if loo is not None else float("inf"), -shared, v["id"], v))
+        ranked.append((loo if loo is not None else float("inf"), -shared, (v["benchmark"], v["version"], v["harness"]), v))
     return [v for *_, v in sorted(ranked, key=lambda t: t[:3])]
 
 
@@ -543,7 +545,7 @@ def _fraction_versions(conn: sqlite3.Connection) -> list[dict]:
             "SELECT v.id, v.version, v.harness, b.name AS benchmark,"
             "       b.capability AS capability"
             " FROM benchmark_versions v JOIN benchmarks b ON b.id = v.benchmark_id"
-            " WHERE v.unit = 'fraction'"
+            " WHERE v.unit = 'fraction' ORDER BY b.name, v.version, v.harness"
         )
     ]
 

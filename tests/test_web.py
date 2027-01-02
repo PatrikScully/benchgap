@@ -11,18 +11,25 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from decimal import ROUND_HALF_UP, Decimal
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from benchgap import fit, gapfill, report
+from benchgap import fit, gapfill, harness_tax, report
+from benchgap.db import connect, get_or_create_model, get_or_create_version, init_db, set_measured_score
+from benchgap.families import load_families, normalize_name
 from benchgap.fitting import CANDIDATES
+from benchgap.sources import adapters, publish, registry
+from benchgap.sources.baseline import pins
+from benchgap.sources.identity import PROVIDERS
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 PHP = shutil.which("php")
@@ -100,6 +107,15 @@ def test_front_end_modules_name_each_function_once():
         assert not {n for n in names if names.count(n) > 1}, path
 
 
+def test_front_end_modules_import_what_they_use():
+    # a name of core.js used without its import stops the page that uses it, and only in a browser
+    for path in (WEB / "assets" / "js" / "pages").glob("*.js"):
+        text = path.read_text()
+        imported = {n.strip() for names in re.findall(r"^import \{(.*?)\} from", text, re.M | re.S) for n in names.split(",")}
+        for name in ("D", "ix"):
+            assert not re.search(rf"(?<![\w$.]){name}\.\w", text) or name in imported, (path, name)
+
+
 def test_backend_sql_runs_on_mysql():
     # the tests run the backend on SQLite, benchgap.net on MySQL: SQL that only SQLite knows
     # passes here and breaks every page there (COLLATE NOCASE did)
@@ -121,6 +137,102 @@ def test_reliability_tiers():
     assert json.loads(cases[0])[1] == [] and len(json.loads(cases[6])[1]) == 4
 
 
+def test_the_validation_uses_the_sites_levels():
+    """scripts/holdout_eval.py groups the estimates by confidence as the site does."""
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    from holdout_eval import level
+    cases = [(loo, r2, n, far) for loo in (0.03, 0.07, 0.12) for r2 in (0.4, 0.9) for n in (6, 20)
+             for far in (False, True)]
+    got = json.loads(php(f"echo json_encode(array_map(fn ($c) => Benchgap\\Snapshot::reliability(...$c)[0], json_decode('{json.dumps(cases)}')));"))
+    assert got == [level({"loo": loo, "r2": r2, "n": n, "extrapolated": far}) for loo, r2, n, far in cases]
+
+
+def test_estimates_show_the_error_of_the_best_calibration(server):
+    """The ± is the leave-one-out error of the calibration that made the estimate, and sets its level."""
+    data, checked = get_json(server, "/data/benchgap.json"), set()
+    gate, mappings = data["meta"]["confidence_levels"], {m["id"]: m for m in data["mappings"]}
+    for s in data["scores"]:
+        if s["s"] != "e" or s["via"]["kind"] != "uni":
+            continue
+        m = mappings[s["via"]["mapping"]]
+        assert (s["b"], s["via"]["from"][0]["b"], s["method"]) == (m["to"], m["from"], m["method"])
+        assert s["sd"] == m["loo"]
+        lo, hi = m["range"]
+        x = s["via"]["from"][0]["v"]
+        assert lo - (hi - lo) - 1e-3 <= x <= hi + (hi - lo) + 1e-3
+        if not s["why"]:
+            level = "high" if m["loo"] * 100 <= gate["high_max_pp"] else "medium" if m["loo"] * 100 <= gate["medium_max_pp"] else "low"
+            assert s["tier"] == level
+            checked.add(level)
+    assert checked
+
+
+def test_runs_of_one_benchmark_are_one_entry():
+    """Runs::of(): only listed runs, only if there are two; the button opens the one still updated, then the most measured."""
+    code = """$b = fn ($id, $name, $n, $status, $listed = true) => ['id' => $id, 'key' => "$name/current", 'n_measured' => $n, 'status' => $status, 'listed' => $listed];
+    echo json_encode(Benchgap\\Runs::of([$b(1, 'gpqa-diamond', 97, 'reported'), $b(2, 'vals-gpqa-diamond', 187, 'archived'), $b(3, 'epoch-gpqa-diamond', 50, 'live'),
+        $b(4, 'aa-gpqa-diamond', 300, 'live', false), $b(5, 'hle', 10, 'archived'), $b(6, 'aa-hle', 20, 'archived'),
+        $b(7, 'scicode', 9, 'live'), $b(8, 'aa-sci-code', 9, 'live', false), $b(9, 'programbench', 9, 'live'), $b(10, 'vals-programbench', 9, 'live')]));"""
+    groups = {g["label"]: g for g in json.loads(php(code))}
+    assert {k: g["lead"] for k, g in groups.items()} == {"GPQA Diamond": 3, "HLE": 6}
+    assert [(r["id"], r["by"]) for r in groups["GPQA Diamond"]["runs"]] == [(1, "Published"), (3, "Epoch AI"), (2, "Vals AI")]
+
+
+def test_picker_has_the_lead_of_several_runs_only():
+    code = """$b = fn ($id, $name, $n) => ['id' => $id, 'key' => "$name/current", 'label' => $name, 'n_measured' => $n, 'status' => 'archived', 'listed' => true, 'featured' => false, 'capability' => 'knowledge'];
+    $all = [$b(1, 'hle', 10), $b(2, 'aa-hle', 20), $b(3, 'gpqa', 15)];
+    echo json_encode((new ReflectionMethod(Benchgap\\Snapshot::class, 'picker'))->invoke(null, $all, Benchgap\\Runs::of($all)));"""
+    assert json.loads(php(code)) == {"knowledge": [2, 3]}
+
+
+def test_runs_agree_with_the_harness_tax():
+    """What the harness tax pairs as one benchmark in several harnesses is one button, and no run is in two."""
+    groups = json.loads(php("echo json_encode(Benchgap\\Runs::GROUPS);"))
+    names = [n for runs in groups.values() for n in runs]
+    assert len(names) == len(set(names))
+    of = {n: label for label, runs in groups.items() for n in runs}
+    other_questions = {"livecodebench-v6", "livecodebench-pro"}
+    for f in load_families():
+        if len({v["harness"] for v in f["versions"]}) > 1:
+            assert len({of.get(v["name"]) for v in f["versions"] if v["name"] not in other_questions} | {None}) == 2, f["family_id"]
+
+
+def test_harness_tax_leaves_out_pairs_with_few_models(tmp_path):
+    """Nor their differences, nor a family that has no other pair."""
+    conn = connect(tmp_path / "tax.db")
+    init_db(conn)
+    families = []
+    for name, sizes in {"enough": (5, 5, 4), "few": (4, 4)}.items():
+        versions = [{"name": f"{name}-{i}", "harness": f"h{i}"} for i in range(len(sizes))]
+        for v, n in zip(versions, sizes):
+            version = get_or_create_version(conn, v["name"], "current", v["harness"])
+            for m in range(n):
+                set_measured_score(conn, get_or_create_model(conn, f"m{m}", f"M {m}"), version, 0.1 * m, "2027-01-01")
+        families.append({"family_id": name, "label": name, "capability": "coding", "tier": None, "same_item_set": "verified",
+                         "status": "active", "versions": versions})
+    harness_tax.store(conn, harness_tax.analyze(conn, families))
+    conn.commit()
+    assert [tuple(r) for r in conn.execute("SELECT n_models, low_overlap FROM harness_tax_pairs ORDER BY id")] == [(5, 0), (4, 1), (4, 1), (4, 1)]
+    tax = json.loads(php(f"$db = new PDO('sqlite:{tmp_path}/tax.db'); $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);"
+                         " echo json_encode((new ReflectionMethod(Benchgap\\Snapshot::class, 'harnessTax'))->invoke(null, $db, []));"))
+    assert [(p["family_id"], p["n"], p["low_overlap"]) for p in tax["pairs"]] == [("enough", 5, False)]
+    assert [f["family_id"] for f in tax["families"]] == ["enough"] and len(tax["families"][0]["versions"]) == 2
+    assert list(tax["deltas"]) == [str(tax["pairs"][0]["id"])] and len(tax["deltas"][str(tax["pairs"][0]["id"])]) == 5
+
+
+def test_runs_know_every_board_of_the_sources():
+    """A board that a source brings, and that the site has under a like name too, is in a group or left out on purpose."""
+    groups = json.loads(php("echo json_encode(Benchgap\\Runs::GROUPS);"))
+    grouped = {n for runs in groups.values() for n in runs}
+    # (some have their source's name before the benchmark's: openrouter-gpqa-diamond)
+    ours = {b: normalize_name(b.removeprefix(f"{sid}-")) for sid, a in adapters().items() for b in a.BOARDS}
+    names = {b: normalize_name(b) for b in pins()["order"]} | ours
+    assert grouped <= names.keys(), "a run of no benchmark"
+    like = Counter(names.values())
+    alone = {b for b in ours.keys() - grouped if like[names[b]] > 1}
+    assert alone == {"extractbench"}        # (Pro is another test, on other documents)
+
+
 def test_provider():
     names = ["Claude Opus 5.5 (max with fallback)", "GPT-6 Astra (high)", "o3", "Gemini 3 Flash", "Inkling (xhigh)"]
     out = php(f"foreach ({json.dumps(names)} as $n) echo Benchgap\\Snapshot::provider($n), ' ';")
@@ -130,13 +242,23 @@ def test_provider():
 def test_settings_match_the_method():
     meta = json.loads(php(
         "echo json_encode(['gate' => Benchgap\\Snapshot::QUALITY_GATE, 'reach' => Benchgap\\Snapshot::REACH, 'dense' => Benchgap\\Snapshot::DENSE,"
-        " 'caps' => array_keys(Benchgap\\Snapshot::CAPABILITY_LABELS), 'curves' => array_keys(Benchgap\\Curves::EQUATIONS)]);"
+        " 'caps' => array_keys(Benchgap\\Snapshot::CAPABILITY_LABELS), 'curves' => array_keys(Benchgap\\Curves::EQUATIONS),"
+        " 'listed' => Benchgap\\Snapshot::LISTED,"
+        " 'providers' => (new ReflectionClassConstant('Benchgap\\Snapshot', 'PROVIDERS'))->getValue()]);"
     ))
     assert meta["gate"] == {"min_pairs": fit.MIN_PAIRS, "min_r2": fit.MIN_R2, "max_loo_pp": pytest.approx(fit.MAX_LOO_RMSE * 100)}
     assert meta["reach"] == gapfill.REACH
     assert meta["dense"] == {"min_models": report.DEFAULT_MIN_MODELS, "min_benchmarks": report.DEFAULT_MIN_BENCHMARKS}
     assert meta["caps"] == report.CAPABILITY_ORDER
     assert meta["curves"] == list(CANDIDATES)
+    first = json.loads(php("echo json_encode((new ReflectionClassConstant('Benchgap\\Snapshot', 'FIRST_SOURCE'))->getValue());"))
+    for k in ("id", "name", "url", "license", "license_url", "attribution", "changes", "tier"):
+        assert first[k] == registry()["benchlm"][k], k
+    rule = f"at least one estimate, at least {publish.MIN_LISTED} models, and at least {publish.MIN_MEASURED} of them and {publish.MIN_MEASURED_PCT}% measured"
+    assert (WEB / "api/v1/openapi.json").read_text(encoding="utf-8").count(rule) == 2
+    assert meta["listed"] == {"min_estimated": publish.MIN_ESTIMATED, "min_models": publish.MIN_LISTED,
+                              "min_measured": publish.MIN_MEASURED, "min_measured_pct": publish.MIN_MEASURED_PCT}
+    assert [(pattern.strip("/"), p) for pattern, (p, _) in meta["providers"].items()] == PROVIDERS
 
 
 def test_curves_match_python():
@@ -170,11 +292,14 @@ def test_site_data_matches_database(server, gapfilled_db, writable_db):
     assert headers["Content-Type"].startswith("application/json")
     data = json.loads(body)
     c = data["meta"]["counts"]
-    # the site lists the benchmarks with an estimate and enough models; its counts are of those
+    # the site lists the benchmarks with an estimate, enough models and enough of them measured; its counts are of those
     listed = {b["id"] for b in data["benchmarks"] if b["listed"]}
     assert listed and listed == {
         b["id"] for b in data["benchmarks"] if b["n_estimated"] >= 1 and b["n_measured"] + b["n_estimated"] >= 10
+        and b["n_measured"] >= 8 and b["n_measured"] / (b["n_measured"] + b["n_estimated"]) >= 0.1
     }
+    # and the daily job counts the same ones
+    assert listed == {r[0] for r in gapfilled_db.execute(publish.LISTED)}
     assert c["benchmarks"] == len(listed)
     marks = ",".join("?" * len(listed))
     count = lambda source: gapfilled_db.execute(
@@ -206,12 +331,13 @@ def test_page_data_slices_the_site_data(server):
     highest_first = lambda scores: sorted(scores, key=lambda s: -s["v"])  # noqa: E731 (stable: ties keep their order)
 
     # the leaderboard picker: each capability's listed benchmarks, the featured ones first (in the
-    # site's order), then the most measured
+    # site's order), then the most measured; of the runs of one benchmark only the lead
+    merged = {r["id"] for g in site["runs"] for r in g["runs"]} - {g["lead"] for g in site["runs"]}
     for cap, ids in site["picker"].items():
-        benches = [b for b in whole["benchmarks"] if b["listed"] and b["capability"] == cap]
+        benches = [b for b in whole["benchmarks"] if b["listed"] and b["capability"] == cap and b["id"] not in merged]
         rest = sorted((b for b in benches if not b["featured"]), key=lambda b: (-b["n_measured"], b["label"].lower()))
         assert ids == [b["id"] for b in benches if b["featured"]] + [b["id"] for b in rest]
-    assert sum(map(len, site["picker"].values())) == len(listed)
+    assert sum(map(len, site["picker"].values())) == len(listed) - len(merged)
     home = site["meta"]["home"]
     assert home in {b["key"] for b in whole["benchmarks"] if b["listed"]}
     scores = whole["scores"]
@@ -248,6 +374,7 @@ def test_page_data_slices_the_site_data(server):
     one = get_json(server, f"/data/calibration/{key[maps[0]['from']]}/to/{key[maps[0]['to']]}.json")
     assert one["mapping"] == next(m for m in whole["mappings"] if m["id"] == maps[0]["id"])
     assert one["estimates"] == highest_first(s for s in scores if s["s"] == "e" and s["via"]["kind"] == "uni" and s["via"]["mapping"] == maps[0]["id"])
+    assert len(one["estimates"]) == maps[0]["n_used"]
 
     # the cross-domain fits: compact, between listed benchmarks
     cross_doc = get_json(server, "/data/cross.json")
@@ -284,9 +411,9 @@ def test_page_data_slices_the_site_data(server):
     # expected to win against every other model with a standing, from a Bradley-Terry fit over the
     # duels on the listed benchmarks (every two models with a score there, measured or estimated;
     # a tie is half a win each) - and the benchmarks it stands on measured, and the frontier, the
-    # strongest tenth of dense models. A model measured only off the main field (the largest set of
-    # benchmarks linked by 5+ dense models measured on both) has none, as has one measured on no
-    # listed benchmark and estimated only off it
+    # strongest tenth of dense models. A model measured mostly off the main field (the largest set of
+    # benchmarks linked by 5+ dense models measured on both, and half of the smaller one's) has none,
+    # as has one measured on no listed benchmark and estimated mostly off it
     by_bench, on, scored = {}, {}, {}
     for s in scores:
         if s["b"] not in listed:
@@ -304,6 +431,7 @@ def test_page_data_slices_the_site_data(server):
                 links.setdefault(x, {}).setdefault(y, 0)
                 links[x][y] += 1
     every = set().union(*on_dense.values())
+    size = {b: sum(b in bs for bs in on_dense.values()) for b in every}
     main, seen = set(), set()
     for b in sorted(every):
         if b in seen:
@@ -313,11 +441,11 @@ def test_page_data_slices_the_site_data(server):
             x = stack.pop()
             if x not in field:
                 field.add(x)
-                stack += [y for y, n in links.get(x, {}).items() if n >= 5]
+                stack += [y for y, n in links.get(x, {}).items() if n >= 5 and n >= min(size[x], size[y]) / 2]
         seen |= field
         main = max(main, field, key=len)
     off_field = every - main
-    standing = sorted(m for m in scored if not set(on.get(m) or scored[m]) <= off_field)
+    standing = sorted(m for m in scored if 2 * len(set(on.get(m) or scored[m]) & off_field) <= len(on.get(m) or scored[m]))
     at = {m: i for i, m in enumerate(standing)}
     wins = np.zeros((len(standing), len(standing)))   # [i, j]: the duels i won against j
     for field in by_bench.values():
@@ -731,9 +859,21 @@ def test_api_shows_only_the_site(server):
     mappings = get_json(server, "/api/v1/mappings.json")["mappings"]
     assert {(m["from"], m["to"]) for m in mappings} == {(key[m["from"]], key[m["to"]]) for m in whole["mappings"] if m["from"] in listed and m["to"] in listed}
     ids = {m["id"] for m in mappings}
-    assert all(s["estimate"]["mapping_id"] in ids | {None} for s in scores if s["estimate"])
+    estimates = [s for s in scores if s["estimate"]]
+    assert all(s["estimate"]["mapping_id"] in ids | {None} for s in estimates)
+    # it is what its calibration says of the score it was given, and its ± is that calibration's error
+    one = {m["id"]: m for m in mappings}
+    for s in estimates:
+        e = s["estimate"]
+        if e["mapping_id"] is not None:
+            m = one[e["mapping_id"]]
+            assert (e["kind"], e["method"], m["to"]) == ("univariate", m["method"], s["benchmark"])
+            assert [i["benchmark"] for i in e["inputs"]] == [m["from"]]
+            assert e["error_pp"] == m["loo_rmse_pp"]
+        assert e["inputs"]
     for path in (f"/api/v1/models/{hidden_model['slug']}.json", f"/api/v1/benchmarks/{hidden_bench['key']}.json",
-                 f"/b/{hidden_bench['key']}.md", f"/model/{hidden_model['slug']}.md", f"/data/model/{hidden_model['slug']}.json"):
+                 f"/b/{hidden_bench['key']}.md", f"/model/{hidden_model['slug']}.md", f"/data/model/{hidden_model['slug']}.json",
+                 f"/data/b/{hidden_bench['key']}.json"):
         with pytest.raises(urllib.error.HTTPError) as err:
             get(server, path)
         assert err.value.code == 404, path

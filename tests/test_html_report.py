@@ -30,7 +30,7 @@ def test_html_report(gapfilled_db, tmp_path):
     html = out.read_text(encoding="utf-8")
     assert html.startswith("<!DOCTYPE html>")
     assert "benchgap report" in html
-    assert "mm_offset" in html
+    assert shown_maps and all(m["method"] in html for m in shown_maps[:12])
     # figure cards for the mappings used by gapfill, capped at 12
     n_cards = min(12, n_used)
     assert html.count("data:image/png;base64,") == n_cards

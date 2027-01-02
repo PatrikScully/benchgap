@@ -1,0 +1,37 @@
+{
+ "note": "JevBench's keys, where they differ from the site's. Those of JevBench 1.4 and 1.5 were matched by their scores there: on 2026-12-31 its releases 1.4.2.2 and 1.5.7 gave the site's under the same keys. Those of the Decision Index were matched by the repository both link to.",
+ "accept": {
+  "decider-chat-gemma4-31b": "decision-index-decider-chat-gemma4-31b",
+  "decision-2-0-vega-27b": "decision-index-0-3-vllm-sr-decision-2-0-vega-27b",
+  "decision2-lux-9b": "decision-index-0-3-vllm-sr-decision-2-0-lux-9b",
+  "deck31b": "decision-index-0-3-deck31b-gemma-4-31b",
+  "deepseek-flash": "deepseek-v4-1-flash",
+  "drex-v1.5-open": "drex-v1-5",
+  "drex-v2.0-open": "drex-v2-0",
+  "fastino-glide-1.2-open": "fastino-glide-v1-2",
+  "gliner2": "gliner2-5-base",
+  "jev-1.14.0": "jev-1-14",
+  "jev-1.16.0": "jev-1-16",
+  "jev-27b-autotrust": "decision-index-0-3-jev-27b",
+  "jevk5-v02": "jevk5-v0-2-0",
+  "kushal-gemma4-31b-it-autoloops": "autoloops-gemma-4-31b-it",
+  "liquid-d1-3b": "d1-3b",
+  "liquid-d1-omni-600m": "d1-omni-600m",
+  "liquid-d1-ultra": "d1-ultra",
+  "manchego-v21-v15": "manchego-v2-1",
+  "openjev-thinking": "openjev",
+  "qwen3.8-27b": "qwen3-8-27b-chutes",
+  "simplejev-qwen3.8-27b-selfhost": "decision-index-simple-jev-qwen3-8-27b",
+  "surogate-rune-26b-a4b-v3-v16": "decision-index-rune-26b-a4b-v3"
+ },
+ "deny": {
+  "drex-max-v1-open": "the open weights, run apart: the site's Drex Max has the hosted model's score",
+  "fastino-glide-api": "the hosted model of 22 October, its version not stated",
+  "glide-27b": "weights of December, not stated to be GLiDE v1.2",
+  "gpt-5.6-luna": "only run at low effort",
+  "gpt-6-luna-low": "low effort: the model's score is the one at its default effort",
+  "microsoft-decision-1-r2": "updated weights under the same name",
+  "nvidia/nemotron-3.5-super-vl": "run with reasoning off",
+  "ryotide-qwen": "its version is not stated, the site has v0.3.1"
+ }
+}

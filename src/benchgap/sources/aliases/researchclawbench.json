@@ -1,0 +1,9 @@
+{
+ "note": "The names in ResearchHarness on ResearchClawBench's leaderboard. The site keeps a thinking and a plain Claude Opus 4.6; its score on this board was the plain one's. DeepSeek V4 Pro was run in May 2026.",
+ "accept": {
+  "Claude-Opus-4.6": "claude-opus-4-6"
+ },
+ "deny": {
+  "DeepSeek-V4-Pro": "April checkpoint; the site has the one of August"
+ }
+}

@@ -21,7 +21,7 @@
  *   /publications           the papers behind the method, and how benchgap relates
  *   /api                    public API documentation (api/v1/)
  */
-import { $, main, load, boardUrl, modelUrl, mappingUrl, setSite, drawn, go } from "./js/core.js";
+import { $, main, load, boardUrl, modelUrl, mappingUrl, setSite, drawn, go, ix, lead, benchHref } from "./js/core.js";
 import { hideTip } from "./js/tip.js";
 import { centerIn, pillNav, renderNotFound, renderError } from "./js/ui.js";
 import { initChrome } from "./js/search.js";
@@ -72,7 +72,9 @@ const scrollToHash = () => { const el = location.hash && document.getElementById
 function markCurrent(nav, path) {
   document.querySelectorAll("[data-nav]").forEach((a) => (a.dataset.nav === nav ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   centerIn($(".nav"), '[aria-current="page"]', pillNav);
-  main.querySelectorAll("a[aria-current]").forEach((a) => a.setAttribute("aria-current", String(a.pathname === path)));
+  // a run of a benchmark marks that run's own link, and in the picker the entry that stands for all its runs
+  const bench = ix.listed?.find((b) => benchHref(b) === path), entry = bench ? benchHref(lead(bench)) : path;
+  main.querySelectorAll("a[aria-current]").forEach((a) => a.setAttribute("aria-current", String(a.pathname === (a.closest(".runs") ? path : entry))));
 }
 // what is dimmed while the page being opened loads: one thing at a time, a newer route's taking over
 let busy = null;

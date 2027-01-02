@@ -13,9 +13,10 @@ from benchgap.fit import MAX_LOO_RMSE, MIN_PAIRS, MIN_R2, fit_cross_mappings, fi
 from benchgap.fitting import MAX_LOO_FOLDS, is_increasing
 from benchgap.gapfill import extrapolation, gapfill
 from benchgap.ingest import ingest_csv
+from benchgap.multivariate import fit_multimappings
 from benchgap.report import mapping_summary, render_matrix, score_matrix
 
-from conftest import CROSS_MIN_PAIRS, SEED
+from conftest import CROSS_MIN_PAIRS, seed_with_source
 
 # Snapshot expectations for the test seed (regenerate if it changes).
 N_MODELS = 206
@@ -34,8 +35,9 @@ def conn(tmp_path):
     c.close()
 
 
-def test_ingest(conn):
-    n = ingest_csv(conn, SEED)
+def test_ingest(conn, tmp_path):
+    seed = seed_with_source(tmp_path / "seed.csv")
+    n = ingest_csv(conn, seed)
     assert n == N_MEASURED
     assert conn.execute("SELECT COUNT(*) FROM models").fetchone()[0] == N_MODELS
     assert (
@@ -51,7 +53,7 @@ def test_ingest(conn):
     assert about["aa-terminal-bench4"].startswith("The current Terminal-Bench release measures")
     assert about["critpt"] is None
     # idempotent
-    ingest_csv(conn, SEED)
+    ingest_csv(conn, seed)
     assert (
         conn.execute("SELECT COUNT(*) FROM scores WHERE source = 'measured'").fetchone()[0]
         == N_MEASURED
@@ -136,6 +138,25 @@ def test_cross_fits_only_across_capabilities(build):
         "SELECT COUNT(*) FROM scores WHERE source = 'gapfilled'"
         " AND mapping_id IS NULL AND multi_mapping_id IS NULL"
     ).fetchone()[0] == 0
+
+
+def test_fits_do_not_depend_on_the_order_of_the_models(writable_db):
+    """The sources decide in which order the models come into the database."""
+    stored = lambda: {  # noqa: E731
+        (table, r["a"], r["b"]): tuple(r) for table, a, b in (("mappings", "from_version_id", "to_version_id"), ("multi_mappings", "to_version_id", "feature_version_ids_json"))
+        for r in writable_db.execute(f"SELECT {a} AS a, {b} AS b, method, params_json, metrics_json, n_points FROM {table}")}
+    fit_mappings(writable_db)
+    fit_multimappings(writable_db, MIN_PAIRS, MIN_R2, MAX_LOO_RMSE)
+    before = stored()
+    writable_db.execute("PRAGMA foreign_keys = OFF")
+    top = writable_db.execute("SELECT MAX(id) + 1 FROM models").fetchone()[0]
+    for table, column in (("scores", "model_id"), ("models", "id")):
+        writable_db.execute(f"UPDATE {table} SET {column} = -{column}")
+        writable_db.execute(f"UPDATE {table} SET {column} = {top} + {column}")
+    writable_db.commit()
+    fit_mappings(writable_db)
+    fit_multimappings(writable_db, MIN_PAIRS, MIN_R2, MAX_LOO_RMSE)
+    assert {table for table, *_ in before} == {"mappings", "multi_mappings"} and stored() == before
 
 
 def test_fit_cache(writable_db, tmp_path):
@@ -289,7 +310,7 @@ def test_refit_replaces_earlier_mappings(writable_db):
     fit_mappings(conn)
     assert stored() == fitted
     assert conn.execute(
-        "SELECT COUNT(*) FROM scores WHERE source = 'gapfilled' AND mapping_id IS NOT NULL"
+        "SELECT COUNT(*) FROM scores WHERE source = 'gapfilled'"
     ).fetchone()[0] == 0, "estimates through replaced mappings remain"
 
 

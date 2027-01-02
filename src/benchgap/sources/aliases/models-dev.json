@@ -1,0 +1,11 @@
+{
+ "note": "models.dev's ids that read differently than in shared.json. They are the last part of its file's path; its scores for the first, second, third and last agree with the site's, kimi-k3.2-flash is accepted by its name. qwen3.8-max-preview is not denied: models_dev.hold_copies holds its scores as long as they are the final model's.",
+ "accept": {
+  "claude-fable-5": "claude-fable",
+  "kimi-k2-6": "kimi-2-6",
+  "kimi-k3-1-pro": "kimi-3-1-pro",
+  "kimi-k3-2-flash": "kimi-3-2-flash",
+  "beam-1-0-501b-a23b": "reflection-beam"
+ },
+ "deny": {}
+}

@@ -12,8 +12,7 @@ export function renderHarnessTax(data) {   // its lede is also in src/Pages.php
   const ht = data.harness_tax;
   const TIERS = { agentic: "agentic", knowledge_tool_free: "tool-free", protocol_layer: "protocol layer" };
   const deltasOf = (p) => ht.deltas[p.id] || [];
-  // the biggest disagreement first (Snapshot); a pair no model was measured on both of has nothing to show
-  const pairs = ht.pairs.filter((p) => deltasOf(p).length);
+  const pairs = ht.pairs;     // the biggest disagreement first (Snapshot)
   const shortKey = (k) => (k || "").endsWith("/current") ? k.slice(0, -"/current".length) : k || "?";
   let tier = "all";
 
@@ -28,7 +27,6 @@ export function renderHarnessTax(data) {   // its lede is also in src/Pages.php
   function htCard(p) {
     const name = (v) => html`${shortKey(v.key)} <small>· ${v.harness || "?"}</small>`;
     const flags = [
-      p.low_overlap ? html`<span class="flag low">low overlap</span>` : "",
       p.same_item_set === "needs_audit" ? html`<span class="flag medium">item set needs audit</span>` : "",
       p.same_item_set === "weak_alignment" ? html`<span class="flag low">weak item-set alignment</span>` : "",
       p.status === "candidate" ? html`<span class="flag x">candidate family</span>` : "",
@@ -37,20 +35,20 @@ export function renderHarnessTax(data) {   // its lede is also in src/Pages.php
     ].filter(Boolean).map((flag, i) => (i ? html` ${flag}` : flag));
     const m = (label, v) => html`<dt>${label}</dt><dd>${v}</dd>`;
     const n = p.n_positive + p.n_negative;
-    return html`<article class="card mv-fit${p.low_overlap ? " ht-low" : ""}">
+    return html`<article class="card mv-fit">
         <div class="mv-info">
           <div class="mv-formula">${name(p.a)}<span class="mv-op">vs</span>${name(p.b)}</div>
           <dl class="kv">
             ${m("models", p.n)}
-            ${m("mean |Δ|", p.mean_abs_pp == null ? "—" : `${p.mean_abs_pp.toFixed(1)} pp`)}
-            ${m("median |Δ|", p.median_abs_pp == null ? "—" : `${p.median_abs_pp.toFixed(1)} pp`)}
-            ${m("max |Δ|", p.max_abs_pp == null ? "—" : `${p.max_abs_pp.toFixed(1)} pp`)}
+            ${m("mean |Δ|", `${p.mean_abs_pp.toFixed(1)} pp`)}
+            ${m("median |Δ|", `${p.median_abs_pp.toFixed(1)} pp`)}
+            ${m("max |Δ|", `${p.max_abs_pp.toFixed(1)} pp`)}
             ${m("Kendall τ", p.kendall_tau == null ? "—" : p.kendall_tau.toFixed(2))}
             ${m("rank flips", p.n_rank_flips)}
             ${m("direction", n ? `${p.n_positive} up / ${p.n_negative} down` : "—")}
             ${m("sign test p", p.sign_p == null ? "—" : p.sign_p.toFixed(3))}
-            ${m(">5 pp", p.share_gt_5 == null ? "—" : pct(p.share_gt_5, 0) + "%")}
-            ${m(">10 pp", p.share_gt_10 == null ? "—" : pct(p.share_gt_10, 0) + "%")}
+            ${m(">5 pp", pct(p.share_gt_5, 0) + "%")}
+            ${m(">10 pp", pct(p.share_gt_10, 0) + "%")}
           </dl>
           <p class="mv-flags">${flags}</p>
         </div>
@@ -69,7 +67,7 @@ export function renderHarnessTax(data) {   // its lede is also in src/Pages.php
   const redraw = () => { draw(); swap($("#ht-list"), htList()); };
   // the page; the pairs are drawn into it on their own (swap())
   const draw = () => show(html`<div class="page">
-      ${pageHead("Harness tax", "The same benchmark, measured differently", "The same benchmark, run under different harnesses or protocols, disagrees about the same models - on the agentic benchmarks by far more than on the tool-free ones. Measured scores only: no estimate enters this page. Each point below is one model's score under the one harness against the other; the diagonal is agreement.")}
+      ${pageHead("Harness tax", "The same benchmark, measured differently", "The same benchmark, run under different harnesses or protocols, disagrees about the same models - on the agentic benchmarks by far more than on the tool-free ones. Measured scores only: no estimate enters this page. Each point below is one model's score under the one harness against the other; the diagonal is agreement. Pairs with fewer than 5 models measured on both are left out.")}
       <section class="section">
         <div class="mv-sort"><span class="ctl-label">Tier</span>${seg("Tier", [["all", "all"], ...Object.entries(TIERS)], tier, (k) => { tier = k; redraw(); })}</div>
         <p class="muted">Pooled mean |Δ| over reportable pairs - ${tierLine || "n/a"}. Verified families only, the agentic vs tool-free ratio: <b>${ratio == null ? "n/a" : ratio.toFixed(1) + "x"}</b>.</p>

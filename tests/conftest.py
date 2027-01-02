@@ -6,6 +6,7 @@ changes every day and takes minutes to fit.
 """
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,18 @@ SEED = Path(__file__).resolve().parent / "data" / "seed.csv"
 CROSS_MIN_PAIRS = 120
 
 
+def seed_with_source(path: Path) -> Path:
+    """The test seed written to path with the column data_source: it is older than that column,
+    and all of it comes from BenchLM."""
+    with SEED.open(newline="", encoding="utf-8") as f:
+        rows = [{**row, "data_source": "benchlm"} for row in csv.DictReader(f)]
+    with path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, rows[0])
+        writer.writeheader()
+        writer.writerows(rows)
+    return path
+
+
 @pytest.fixture(scope="session")
 def build(tmp_path_factory):
     """The test seed, fitted (univariate, multivariate and across capabilities) and gapfilled
@@ -27,9 +40,10 @@ def build(tmp_path_factory):
 
     A dict: conn (the database), fit, multifit, crossfit and crossmultifit (the fits' summaries).
     """
-    conn = connect(tmp_path_factory.mktemp("seed") / "seed.db")
+    tmp = tmp_path_factory.mktemp("seed")
+    conn = connect(tmp / "seed.db")
     init_db(conn)
-    ingest_csv(conn, SEED)
+    ingest_csv(conn, seed_with_source(tmp / "seed.csv"))
     out = {"conn": conn, "fit": fit_mappings(conn)}
     out["multifit"] = fit_multimappings(conn, MIN_PAIRS, MIN_R2, MAX_LOO_RMSE)
     # only the cross pairs with many shared models: all of them take a minute on 2 cores

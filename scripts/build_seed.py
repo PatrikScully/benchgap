@@ -1,8 +1,12 @@
-"""Build the canonical long-format seed CSV from the BenchLM data export.
+"""How the frozen baseline was made: BenchLM's data files, as one row per measured score.
 
-Reads the BenchLM website data files (https://benchlm.ai/data, CC BY-NC 4.0,
-"Data from BenchLM.ai") saved in data/benchlm/ and writes data/seed/scores.csv
-in long format, one row per measured score:
+Not part of the daily job any more. Until 2026-12-31 it ran every day on BenchLM's newest
+files (https://benchlm.ai/data, CC BY-NC 4.0, "Data from BenchLM.ai"); what it made of the
+last ones is the baseline (data/baseline, src/benchgap/sources/baseline.py), and the scores
+since then come from the sources of sources.json. It is kept because it says how the baseline's
+names, labels, capabilities and units came about, which the site still uses. It downloads
+nothing: it reads models.json and benchmarks.json saved in data/benchlm/ and writes
+data/benchlm/scores.csv, with the columns
 
     model_slug,model_name,release,benchmark,version,label,featured,capability,
     unit,harness,score,source_url,retrieved_at,description
@@ -15,24 +19,18 @@ that are percentages, higher-is-better, are stored as fractions; Elo-style
 ratings, signed indexes, lower-is-better rates and counts are left out, since
 they cannot be calibrated against fraction-scale benchmarks.
 
-Run from the repo root:
-    python scripts/build_seed.py --fetch   # download data/benchlm/*.json, then build
-    python scripts/build_seed.py           # build from the saved files
+Run from the repo root: python scripts/build_seed.py
 """
 from __future__ import annotations
 
-import argparse
 import csv
 import json
 import re
-import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SNAPSHOT = REPO / "data" / "benchlm"
-OUT = REPO / "data" / "seed" / "scores.csv"
-SOURCE = "https://benchlm.ai/data"
-FILES = ("models.json", "benchmarks.json")
+OUT = SNAPSHOT / "scores.csv"
 
 # The version of every benchmark: a BenchLM key already names one version
 # (terminalBench21, terminalBench4), and the board holds its current results.
@@ -85,15 +83,6 @@ NOT_PERCENT = re.compile(
 )
 
 
-def fetch() -> None:
-    SNAPSHOT.mkdir(parents=True, exist_ok=True)
-    for name in FILES:
-        req = urllib.request.Request(f"{SOURCE}/{name}", headers={"User-Agent": "benchgap (+https://benchgap.net)"})
-        with urllib.request.urlopen(req, timeout=120) as r:
-            (SNAPSHOT / name).write_bytes(r.read())
-        print(f"fetched {SOURCE}/{name}")
-
-
 def kebab(key: str) -> str:
     """terminalBench21 -> terminal-bench21."""
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", key).lower().replace("_", "-")
@@ -140,12 +129,6 @@ def descriptions(items: list[dict]) -> dict[str, str]:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--fetch", action="store_true", help="download the BenchLM files first")
-    args = ap.parse_args()
-    if args.fetch:
-        fetch()
-
     models = json.loads((SNAPSHOT / "models.json").read_text())
     items = json.loads((SNAPSHOT / "benchmarks.json").read_text())["items"]
     meta = {b["benchmarkKey"]: b for b in items}
@@ -234,7 +217,6 @@ def main() -> None:
             }
         )
 
-    OUT.parent.mkdir(parents=True, exist_ok=True)
     with open(OUT, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
         w.writeheader()

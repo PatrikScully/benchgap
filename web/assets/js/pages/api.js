@@ -1,6 +1,6 @@
 /* The public API's documentation (api/v1/), with a live "Try it" panel. */
 import { html, nothing, guard } from "../vendor/lit-html.js";
-import { REPO_URL, ix, $, pct, byCapability, capLabel, capOf, benchLabel, setMeta, show } from "../core.js";
+import { REPO_URL, D, ix, $, pct, byCapability, capLabel, capOf, benchLabel, setMeta, show } from "../core.js";
 import { pageHead, codeBox, copyButton, seg } from "../ui.js";
 
 const API_BASE = new URL("/api/v1/", location.origin).href;
@@ -19,6 +19,8 @@ const API_ENDPOINTS = [
   ["harness-tax/{family_id}.json", "One harness-tax family with every per-model delta and its provenance."],
   ["openapi.json", "OpenAPI 3.1 description of this API."],
 ];
+// the rule of Snapshot::LISTED
+const listedRule = () => `at least one estimate, at least ${D.meta.listed.min_models} models, and at least ${D.meta.listed.min_measured} of them and ${D.meta.listed.min_measured_pct}% measured`;
 const API_FIELDS = {
   Score: [
     ["model", "string", html`Model slug, e.g. <code>gpt-6-astra</code>.`],
@@ -26,6 +28,7 @@ const API_FIELDS = {
     ["score", "number", "Fraction in [0, 1]. Multiply by 100 for percent."],
     ["source", '"measured" | "estimated"', "Measured scores come from a public leaderboard; estimates are predictions."],
     ["estimate", "Estimate | null", "Present only for estimated scores."],
+    ["provenance", "object | null", html`Where a measured score is from: <code>source</code>, <code>name</code>, <code>url</code> (its own page), <code>license</code>, <code>license_url</code>, <code>retrieved_at</code> and <code>tier</code>: independent, vendor-reported or archived (no longer updated). Null for estimates.`],
   ],
   Estimate: [
     ["confidence", '"high" | "medium" | "low"', html`Confidence level; see <a href="/method">Method</a> for the rules.`],
@@ -41,14 +44,19 @@ const API_FIELDS = {
     ["key, name, version", "string", html`Stable identifier <code>name/version</code> and its parts.`],
     ["label", "string", "Display name, e.g. Terminal-Bench 4.0."],
     ["capability", "string", "Capability group; benchmarks are only calibrated within one."],
-    ["harness, source_url", "string", "Evaluation harness and the leaderboard the measured scores come from."],
+    ["harness", "string", "Evaluation harness of the measured scores."],
+    ["source_url", "string", "The page recorded first for this benchmark; each score's own is in its provenance."],
+    ["n_archived", "integer", "How many of the measured scores are no longer updated."],
+    ["status", '"live" | "reported" | "archived"', "live: an independent source updates it; reported: only model makers still add scores; archived: no longer updated."],
+    ["retrieved_at", "string | null", "When its newest measured score was retrieved."],
     ["n_measured, n_estimated", "integer", "Number of scores of each kind."],
-    ["listed", "boolean", "Always true: the API holds the benchmarks the site lists (an estimate and at least 10 models)."],
+    ["listed", "boolean", () => `Always true: the API holds the benchmarks the site lists (${listedRule()}).`],
     ["url, page", "string", "This resource in the API, and on the website."],
   ],
   Model: [
     ["slug, name", "string", "Stable identifier and display name."],
     ["provider, provider_name", "string", html`e.g. <code>openai</code> / OpenAI.`],
+    ["retrieved_at", "string | null", "When its newest measured score was retrieved."],
     ["n_measured, n_estimated", "integer", "Number of scores of each kind."],
     ["listed", "boolean", "Always true: the API holds the models the site lists (a score on a listed benchmark)."],
     ["url, page", "string", "This resource in the API, and on the website."],
@@ -76,7 +84,7 @@ const API_FIELDS = {
     ["family_id, tier, capability, same_item_set, status", "string", "As on its family."],
     ["pair_type", '"cross_harness" | "protocol_variant"', "Different harnesses, or one harness under different protocols."],
     ["a, b", "object", "The two versions; every delta is a minus b."],
-    ["n_models, low_overlap", "integer, boolean", "Models measured on both; under 5 is low overlap, kept out of aggregates."],
+    ["n_models, low_overlap", "integer, boolean", "Models measured on both; pairs with fewer than 5 are left out, so low_overlap is always false."],
     ["mean_abs_pp, median_abs_pp, max_abs_pp", "number | null", "Size of the per-model differences, percentage points."],
     ["share_gt_5pp, share_gt_10pp", "number | null", "Fraction of models differing by more than 5 and 10 pp."],
     ["kendall_tau, n_rank_flips", "number | null, integer", "Rank agreement of the two harnesses, and model pairs they order differently."],
@@ -179,7 +187,7 @@ export function renderApi(data, arg, signal) {
       return g ? html`<optgroup label="${g}">${options}</optgroup>` : options;
     }) : html`<option value="" disabled selected>none in this build</option>`);
   const fieldTable = (name) => html`<div class="card api-obj"><h3 class="h3">${name}</h3><table class="list"><tbody>${API_FIELDS[name]
-    .map(([f, t, d]) => html`<tr><td class="mono">${f}</td><td class="mono muted">${t}</td><td>${d}</td></tr>`)}</tbody></table></div>`;
+    .map(([f, t, d]) => html`<tr><td class="mono">${f}</td><td class="mono muted">${t}</td><td>${typeof d === "function" ? d() : d}</td></tr>`)}</tbody></table></div>`;
 
   const TRY_EP = "benchmarks/{name}/{version}.json";   // opened first, on the home page's benchmark
   const st = { lang: "curl", ep: TRY_EP, item: firstItem(TRY_EP), status: "", out: "Press “Send request” to fetch a live response." };
@@ -278,16 +286,16 @@ export function renderApi(data, arg, signal) {
         <ul>
           <li><b>Scores are fractions</b> in [0, 1]; the site shows them as percentages. Fields ending in <code>_pp</code> (errors, harness-tax deltas) are already percentage points.</li>
           <li><b>Estimates are never inputs.</b> Every estimate is computed from the same model's <i>measured</i> scores, listed in <code>estimate.inputs</code>. The harness-tax analysis uses measured scores only and feeds no estimate.</li>
-          <li><b>What the site shows:</b> the API holds the benchmarks the site lists (an estimate and at least 10 models), their scores, the models with one and the calibrations between them; <code>listed</code> is always true. The harness-tax analysis, as its page, covers every registered benchmark family.</li>
+          <li><b>What the site shows:</b> the API holds the benchmarks the site lists (${listedRule()}), their scores, the models with one and the calibrations between them; <code>listed</code> is always true. The harness-tax analysis, as its page, covers every registered benchmark family.</li>
           <li><b>Identifiers:</b> benchmarks are addressed by <code>name/version</code>, models by slug and harness-tax families by <code>family_id</code>. These are stable across data updates; mapping ids are not.</li>
           <li><b>Freshness:</b> responses always reflect the current database; <code>generated_at</code> says when it was last rebuilt. Responses carry an ETag, so revalidating unchanged data is a cheap 304.</li>
           <li><b>Versioning:</b> <code>v1</code> only gains fields. Anything that would break a client goes to <code>/api/v2/</code>, with <code>v1</code> kept alongside it.</li>
           <li><b>Errors:</b> an unknown benchmark, model, mapping or harness-tax family is an HTTP 404, with a small JSON body.</li>
         </ul>
         <h2>Using the data</h2>
-        <p>The measured scores are data from <a href="https://benchlm.ai/data" rel="noopener" target="_blank">BenchLM.ai</a>,
-        licensed under <a href="https://creativecommons.org/licenses/by-nc/4.0/" rel="noopener" target="_blank">CC BY-NC 4.0</a>
-        (non-commercial use, with credit); the estimates are benchgap's additions. Check those terms before republishing scores.
+        <p>Each measured score names its source and license in <code>provenance</code>:
+        ${D.meta.sources.map((s, i) => html`${i ? ", " : ""}<a href="${s.url}" rel="noopener" target="_blank">${s.name}</a> (<a href="${s.license_url}" rel="noopener" target="_blank">${s.license}</a>)`)}
+        (<a href="/method#sources">what was changed in each</a>). CC BY-NC means non-commercial use, with credit; the estimates are benchgap's additions. Check those terms before republishing scores.
         Estimates are model-based predictions: if you show them, show them as estimates, ideally with
         <code>error_pp</code> and <code>confidence</code>, and link back to benchgap.</p>
         <p>The benchgap code is <a href="${REPO_URL}/blob/main/LICENSE" target="_blank" rel="noopener">MIT-licensed</a>.

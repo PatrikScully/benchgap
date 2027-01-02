@@ -1,0 +1,89 @@
+{
+ "note": "Frozen scores that are another model's or that do not measure the model (baseline.withheld). Each is left out, and so is the same score from any source; another score of the model on the benchmark counts.",
+ "scores": [
+  {
+   "model": "deepseek-v4-1-flash",
+   "why": "of the first V4.1 Flash (September); the site's model is 1017, whose card does not have it",
+   "see": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash",
+   "benchmarks": [
+    "apex",
+    "cybergym",
+    "exploitgym",
+    "gpqa",
+    "gpqa-diamond",
+    "hlewithtools",
+    "secbenchpro",
+    "terminal-bench#terminal-bench-2-1",
+    "terminal-bench3"
+   ]
+  },
+  {
+   "model": "deepseek-v4-pro",
+   "why": "of the preview of April; the site's model is 0813, whose card does not have it",
+   "see": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro",
+   "benchmarks": [
+    "apex",
+    "apex-shortlist",
+    "browsecomp",
+    "chinese-simpleqa",
+    "corpusqa-1m",
+    "gpqa",
+    "gpqa-diamond",
+    "hmmtfeb2026",
+    "imoanswerbench",
+    "livecodebench-pass-1-cot",
+    "mcpatlas",
+    "mmlu-pro",
+    "mrcr-1m",
+    "swe-bench-multilingual",
+    "swe-bench-pro",
+    "swe-bench-verified",
+    "terminal-bench#terminal-bench-2-0",
+    "toolathlon"
+   ]
+  },
+  {
+   "model": "deepseek-v4-flash-0731",
+   "why": "of the preview of April; the site's model is 0731, whose card does not have it",
+   "see": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash",
+   "benchmarks": [
+    "apex",
+    "apex-shortlist",
+    "browsecomp",
+    "chinese-simpleqa",
+    "corpusqa-1m",
+    "gpqa",
+    "gpqa-diamond",
+    "hle",
+    "hlewithtools",
+    "hmmtfeb2026",
+    "imoanswerbench",
+    "livecodebench-pass-1-cot",
+    "mcpatlas",
+    "mmlu-pro",
+    "mrcr-1m",
+    "swe-bench-multilingual",
+    "swe-bench-pro",
+    "swe-bench-verified",
+    "terminal-bench#terminal-bench-2-0",
+    "toolathlon"
+   ]
+  },
+  {
+   "model": "minicpm5-2b",
+   "why": "Artificial Analysis's own measurement, which the maker's card repeats",
+   "see": "https://huggingface.co/openbmb/MiniCPM5-2B",
+   "benchmarks": [
+    "scicode"
+   ]
+  },
+  {
+   "model": "mistral-medium-3-5-128b",
+   "why": "the run looks incomplete: Vals AI's table has 91 and 85 of the 198 questions as measured",
+   "see": "https://www.vals.ai/benchmarks/gpqa",
+   "benchmarks": [
+    "vals-gpqa-diamond"
+   ]
+  }
+ ]
+}

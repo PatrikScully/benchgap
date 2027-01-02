@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "benchgap API",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "summary": "LLM benchmark scores, measured and estimated, as JSON.",
-    "description": "Read-only API over the benchgap score database, holding what the site shows: the listed benchmarks (at least one estimate and at least 10 models), their scores and the models with one, and the calibrations and multivariate fits between listed benchmarks. The harness-tax analysis, as its page, covers every registered benchmark family. Every resource is regenerated whenever the data is rebuilt and revalidated with an ETag; there is no authentication, no rate limit beyond the host's, and CORS is open. Scores are fractions in [0, 1]. Each score is either `measured` (taken from a public leaderboard) or `estimated` (predicted from the same model's measured scores: one calibrated benchmark, or several combined by a multivariate fit), and every estimate carries its cross-validated error and a confidence level.",
+    "description": "Read-only API over the benchgap score database, holding what the site shows: the listed benchmarks (at least one estimate, at least 10 models, and at least 8 of them and 10% measured), their scores and the models with one, and the calibrations and multivariate fits between listed benchmarks. The harness-tax analysis, as its page, covers every registered benchmark family. Every resource is regenerated whenever the data is rebuilt and revalidated with an ETag; there is no authentication, no rate limit beyond the host's, and CORS is open. Scores are fractions in [0, 1]. Each score is either `measured` (taken from a public leaderboard) or `estimated` (predicted from the same model's measured scores: one calibrated benchmark, or several combined by a multivariate fit), and every estimate carries its cross-validated error and a confidence level.",
     "contact": {
       "url": "https://github.com/hollorol/benchgap"
     }
@@ -757,24 +757,46 @@
               "string",
               "null"
             ],
-            "format": "uri"
+            "format": "uri",
+            "description": "The page recorded first for this benchmark; see each score's provenance."
           },
           "description": {
             "type": [
               "string",
               "null"
             ],
-            "description": "What the benchmark measures, from BenchLM's benchmark descriptions (CC BY-NC 4.0, Data from BenchLM.ai)."
+            "description": "What the benchmark measures, mostly from BenchLM's benchmark descriptions (CC BY-NC 4.0, Data from BenchLM.ai)."
           },
           "n_measured": {
             "type": "integer"
           },
+          "n_archived": {
+            "type": "integer",
+            "description": "How many of its measured scores are no longer updated."
+          },
           "n_estimated": {
             "type": "integer"
           },
+          "retrieved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "When its newest measured score was retrieved."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "live",
+              "reported",
+              "archived"
+            ],
+            "description": "live: an independent source updates it; reported: only model makers still add scores; archived: no longer updated."
+          },
           "listed": {
             "type": "boolean",
-            "description": "Always true: the API holds the benchmarks the site lists (at least one estimate and at least 10 models, measured or estimated)."
+            "description": "Always true: the API holds the benchmarks the site lists (at least one estimate, at least 10 models, and at least 8 of them and 10% measured)."
           },
           "url": {
             "type": "string",
@@ -814,6 +836,14 @@
           },
           "n_estimated": {
             "type": "integer"
+          },
+          "retrieved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "When its newest measured score was retrieved."
           },
           "listed": {
             "type": "boolean",
@@ -860,6 +890,17 @@
               "estimated"
             ]
           },
+          "provenance": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Provenance"
+              }
+            ],
+            "description": "Where a measured score is from, and its license; null for an estimate."
+          },
           "estimate": {
             "oneOf": [
               {
@@ -870,6 +911,155 @@
               }
             ],
             "description": "null for measured scores."
+          }
+        }
+      },
+      "Provenance": {
+        "type": "object",
+        "required": [
+          "source",
+          "name",
+          "url",
+          "license",
+          "license_url",
+          "retrieved_at",
+          "tier"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "The source's id, as in the index's data_sources."
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "The score's own page or file; the source's, if it has none."
+          },
+          "license": {
+            "type": "string",
+            "description": "The license of this score. Several (Hugging Face): it is one of them, which its page (url) states."
+          },
+          "license_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "retrieved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "When the score was retrieved."
+          },
+          "tier": {
+            "$ref": "#/components/schemas/Tier"
+          }
+        }
+      },
+      "Tier": {
+        "type": "string",
+        "enum": [
+          "independent",
+          "vendor-reported",
+          "archived"
+        ],
+        "description": "independent: measured by a third party or the benchmark's owner; vendor-reported: published by the model's maker; archived: no longer updated."
+      },
+      "DataSource": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "url",
+          "license",
+          "license_url",
+          "attribution",
+          "changes",
+          "tier",
+          "frozen"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "license": {
+            "type": "string"
+          },
+          "license_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "attribution": {
+            "type": "string",
+            "description": "The credit the source asks for."
+          },
+          "changes": {
+            "type": "string",
+            "description": "What benchgap changed in its data."
+          },
+          "tier": {
+            "$ref": "#/components/schemas/Tier"
+          },
+          "frozen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The date of its last data, if it is no longer updated."
+          },
+          "fetched": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Its last successful fetch; null for a frozen source."
+          },
+          "changed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last fetch in which one of its scores was new, different or gone."
+          },
+          "newest_model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The slug of its most recently released model."
+          },
+          "newest_release": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "That model's release date."
+          },
+          "retrieved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "When its newest score was retrieved."
+          },
+          "n_measured": {
+            "type": "integer",
+            "description": "Its measured scores, on listed and unlisted benchmarks."
           }
         }
       },
@@ -931,7 +1121,7 @@
               "integer",
               "null"
             ],
-            "description": "The calibration used (resolve with `mappings/{id}.json`); null for multivariate estimates, and for the few whose calibration starts at a benchmark the site does not list (its input is still named in inputs)."
+            "description": "The calibration used (resolve with `mappings/{id}.json`); null for multivariate estimates, and for those whose calibration starts at a benchmark the site does not list (its input is still named in inputs)."
           },
           "inputs": {
             "type": "array",
@@ -1202,7 +1392,7 @@
           },
           "low_overlap": {
             "type": "boolean",
-            "description": "Fewer than 5 shared models: shown greyed, out of aggregates."
+            "description": "Always false: pairs with fewer than 5 shared models are left out."
           },
           "a": {
             "type": "object",
@@ -1399,6 +1589,13 @@
             "type": "string",
             "description": "Where the measured scores come from and their license."
           },
+          "data_sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DataSource"
+            },
+            "description": "The sources of the measured scores, most scores first."
+          },
           "endpoints": {
             "type": "object",
             "description": "Endpoint templates relative to the base URL, by name.",
@@ -1459,6 +1656,10 @@
             ],
             "description": "The end-to-end validation of the whole pipeline (masked holdout: measured scores masked, everything refitted, the masked cells scored against their truth), measured on one data snapshot; null until stored. Errors in percentage points.",
             "properties": {
+              "data_retrieved_at": {
+                "type": "string",
+                "description": "The day of the data it was measured on."
+              },
               "n_runs": {
                 "type": "integer",
                 "description": "Holdout runs (random masks and sparse models)."
@@ -1732,6 +1933,17 @@
               "null"
             ],
             "description": "Cross-validated error, percentage points (the ± on the site); null on a measured score."
+          },
+          "provenance": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Provenance"
+              }
+            ],
+            "description": "Where a measured score is from, and its license; null for an estimate."
           },
           "reasons": {
             "type": [

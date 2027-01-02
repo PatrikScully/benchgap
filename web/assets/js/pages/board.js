@@ -1,20 +1,23 @@
 /* The leaderboard: one benchmark's scores, measured and estimated, highest first. */
 import { html, nothing, repeat, guard } from "../vendor/lit-html.js";
-import { ABOUT, D, ix, prefs, $, main, pct, docs, boardUrl, remember, capLabel, visible, benchHref, modelHref, setMeta, show, go } from "../core.js";
+import { ABOUT, D, ix, prefs, $, main, pct, docs, boardUrl, remember, capLabel, visible, lead, benchHref, modelHref, setMeta, show, go } from "../core.js";
 import { legend, showSeg, tierFlag, track, axis, reduceMotion, ease, toggleList, flip, fresh, centerIn, renderNotFound } from "../ui.js";
 
 // a benchmark's model counts: measured, plus estimated if any
 const benchCount = (x) => `${x.n_measured}${x.n_estimated ? "+" + x.n_estimated : ""}`;
-// a benchmark's chip, current if it is b
-const benchChip = (x, b) => html`<a class="chip" href="${benchHref(x)}" aria-current="${x.id === b.id}">${x.label}<span class="cnt">${benchCount(x)}</span></a>`;
+// several runs of one benchmark are one entry of the picker: the lead run's (core.js lead)
+const entryLabel = (x) => ix.runs.get(x.id)?.label || x.label;
+const entryCount = (x) => ix.runs.has(x.id) ? `${ix.runs.get(x.id).runs.length} runs` : benchCount(x);
+// an entry's chip, current if b is it or one of its runs
+const benchChip = (x, b) => html`<a class="chip" href="${benchHref(x)}" aria-current="${x === lead(b)}">${entryLabel(x)}<span class="cnt">${entryCount(x)}</span></a>`;
 const MAX_CHIPS = 8;  // chips per capability on the leaderboard picker and the phones' rail
-// a capability's benchmarks in the picker's order (site.json picker: the original ones first, then the most measured)
+// a capability's benchmarks in the picker's order (site.json picker, Snapshot::picker: the original ones first, then the most measured)
 const pickerOrder = (cap) => (D.picker[cap] || []).map((id) => ix.bench.get(id));
 // a capability's chips: up to MAX_CHIPS in the picker's order, and the open benchmark b
 // if it belongs to the capability but is not among them
 function capChips(cap, b, order = pickerOrder(cap)) {
-  const chips = order.slice(0, MAX_CHIPS);
-  if (b.capability === cap && !chips.includes(b)) chips.push(b);
+  const chips = order.slice(0, MAX_CHIPS), open = lead(b);
+  if (open.capability === cap && !chips.includes(open)) chips.push(open);
   return chips;
 }
 // each capability's chips; the rest folds into one "+N more" list
@@ -22,8 +25,8 @@ const picker = (b) => html`<nav class="picker" aria-label="Benchmarks">${ix.benc
   const order = pickerOrder(cap.id), chips = capChips(cap.id, b, order);
   const rest = order.filter((x) => !chips.includes(x));
   const more = rest.length ? html`<button type="button" class="chip more-btn" aria-expanded="false" aria-controls="more-${cap.id}">+${rest.length} more</button>
-        <div class="more-list" id="more-${cap.id}" hidden><p class="more-note">By models measured · faint ones have fewer than 5</p>${rest
-          .map((x) => html`<a class="more-item${x.n_measured < 5 ? " few" : ""}" href="${benchHref(x)}" aria-current="${x.id === b.id}"><span>${x.label}</span><span class="cnt">${benchCount(x)}</span></a>`)}</div>` : nothing;
+        <div class="more-list" id="more-${cap.id}" hidden><p class="more-note">By models measured</p>${rest
+          .map((x) => html`<a class="more-item" href="${benchHref(x)}" aria-current="${x === lead(b)}"><span>${entryLabel(x)}</span><span class="cnt">${entryCount(x)}</span></a>`)}</div>` : nothing;
   return html`<div class="picker-row"><div class="cap">${cap.label}</div><div class="chips">${chips.map((x) => benchChip(x, b))}${more}</div></div>`;
 })}</nav>`;
 
@@ -49,17 +52,18 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMore(
 
 // phones: the open benchmark's capability as a swipeable row of the same chips as the picker
 function rail(b) {
-  const benches = capChips(b.capability, b);
+  const cap = lead(b).capability, benches = capChips(cap, b);
   if (benches.length < 2) return nothing;
-  return html`<p class="rail-cap">Also in <b>${capLabel(b.capability)}</b></p><nav class="rail chip-row" aria-label="${capLabel(b.capability)} benchmarks">${benches
+  return html`<p class="rail-cap">Also in <b>${capLabel(cap)}</b></p><nav class="rail chip-row" aria-label="${capLabel(cap)} benchmarks">${benches
     .map((x) => benchChip(x, b))}</nav>`;
 }
 const centerRail = () => centerIn($("#bench-rail .rail"), '[aria-current="true"]');
 
 // phones: the benchmarks as one <select>, the open one selected
-const pickerMobile = (b) => html`<div class="picker-mobile"><label><span class="ctl-label">Benchmark · ${D.meta.counts.benchmarks} to pick from</span><select class="select" id="bench-select" @change=${(e) => go(benchHref({ key: e.target.value }))}>${b.listed ? nothing : html`<option value="${b.key}" selected>${b.label}</option>`}${ix.benchesByCap
+const pickerMobile = (b) => html`<div class="picker-mobile"><label><span class="ctl-label">Benchmark · ${Object.values(D.picker).flat().length} to pick from</span><select class="select" id="bench-select" @change=${(e) => go(benchHref({ key: e.target.value }))}>${ix.benchesByCap
     .map(({ cap, benches }) => html`<optgroup label="${cap.label}">${benches
-      .map((x) => html`<option value="${x.key}" .selected=${x.id === b.id}>${x.label} (${x.n_measured}${x.n_estimated ? " + " + x.n_estimated + " est." : ""})</option>`)}</optgroup>`)}</select></label><div id="bench-rail">${rail(b)}</div></div>`;
+      .filter((x) => x === lead(x))
+      .map((x) => html`<option value="${x.key}" .selected=${x === lead(b)}>${entryLabel(x)} (${ix.runs.has(x.id) ? entryCount(x) : `${x.n_measured}${x.n_estimated ? " + " + x.n_estimated + " est." : ""}`})</option>`)}</optgroup>`)}</select></label><div id="bench-rail">${rail(b)}</div></div>`;
 
 function hero() {
   const c = D.meta.counts;
@@ -89,12 +93,12 @@ function hero() {
 }
 
 // "As of …, the highest measured score on X is …": the leaderboard's lede (Pages::benchmarkLead),
-// its top score and model in bold
+// its top score and model in bold; the day is that score's, which may no longer be updated
 function benchLead(b, scores) {
   const top = scores.find((s) => s.s === "m");   // scores come highest first
   const n = b.n_estimated;
   const more = n === 1 ? "1 more model has an estimated score" : `${n} more models have estimated scores`;
-  return html`${top ? html`As of ${D.meta.retrieved_at}, the highest measured score on ${b.label} is <b>${pct(top.v)}%</b> by <b>${ix.model.get(top.m).name}</b>. ` : nothing}${n
+  return html`${top ? html`As of ${top.t || b.retrieved_at || D.meta.retrieved_at}, the highest measured score on ${b.label} is <b>${pct(top.v)}%</b> by <b>${ix.model.get(top.m).name}</b>. ` : nothing}${n
     ? `${more}, calibrated from the benchmarks they were measured on.` : nothing}`;
 }
 
@@ -127,6 +131,16 @@ function draw() {
   show(html`<div class="page">${guard([], hero)}${guard([b], () => picker(b))}${guard([b], () => pickerMobile(b))}<section id="board-sec" class="in-place">${boardBody(b, scores)}</section></div>`);
 }
 
+// the runs of the open benchmark, if it has several: one chip each
+function runSwitch(b) {
+  const group = ix.runs.get(b.id);
+  if (!group) return nothing;
+  return html`<nav class="runs" aria-label="Runs of ${group.label}"><span class="ctl-label">Run by</span><div class="chips">${group.runs.map(({ id, by }) => {
+    const x = ix.bench.get(id);
+    return html`<a class="chip" href="${benchHref(x)}" aria-current="${id === b.id}">${by}<span class="cnt">${benchCount(x)}</span></a>`;
+  })}</div></nav>`;
+}
+
 // header, controls and legend for one benchmark and its scores, then the rows
 function boardBody(b, all) {
   const nEst = b.n_estimated;
@@ -135,18 +149,21 @@ function boardBody(b, all) {
       ${fresh(b.id, html`<div class="board-head fresh">
         <div class="eyebrow">${capLabel(b.capability)}</div>
         <h2 class="h2">${b.label}</h2>
+        ${runSwitch(b)}
       </div>
-      <div class="board-intro fresh">${b.description ? html`<p class="board-about">${b.description}</p>` : nothing}<div class="board-facts">
+      <div class="board-intro fresh">${b.description || ix.runs.has(b.id) ? html`<div class="board-about">${b.description ? html`<p>${b.description}</p>` : nothing}${ix.runs.has(b.id) ? html`<p class="runs-note">The same benchmark, run separately. A model's score can differ from run to run (<a href="/harness-tax">harness tax</a>).</p>` : nothing}</div>` : nothing}<div class="board-facts">
         <p class="board-lead">${benchLead(b, all)}</p>
-        <div class="src">${b.n_measured} measured · <i>${nEst} estimated</i>${nLow ? ` (${nLow} low confidence)` : ""}${b.source_url
-          ? html` · source: <a href="${b.source_url}" rel="noopener" target="_blank">${host(b.source_url)}</a>` : nothing}</div>
+        <div class="src">${b.n_measured} measured · <i>${nEst} estimated</i>${nLow ? ` (${nLow} low confidence)` : ""}${sources(all)}${b.status === "archived" ? ` · no longer updated, as of ${b.retrieved_at}` : b.n_archived ? ` · ${b.n_archived} no longer updated` : ""}</div>
       </div></div>`)}
       <div class="controls">${showSeg(() => { flip($("#board-sec"), ".row", draw); })}</div>
       ${legend()}
-      <div id="board-rows">${boardRows(b, all)}</div>
-      ${nEst === 0 ? html`<p class="muted" style="margin-top:1rem">No estimates for this benchmark: no same-capability benchmark calibrates it well enough (see <a href="/calibration">Calibration</a>).</p>` : nothing}`;
+      <div id="board-rows">${boardRows(b, all)}</div>`;
 }
-const host = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
+// the sources of a board's measured scores, with their licenses
+const sources = (scores) => {
+  const used = new Set(scores.map((s) => s.d));
+  return D.meta.sources.filter((s) => used.has(s.id)).map((s, i) => html`${i ? ", " : " · source: "}<a href="/method#sources">${s.name}</a> (${s.license}${s.frozen ? `, frozen ${s.frozen}` : ""})`);
+};
 
 // a leaderboard longer than TAIL.min_rows folds where the scores drop below TAIL.below (never
 // before row TAIL.min_rows), if more than TAIL.more_below rows score below it; one longer than

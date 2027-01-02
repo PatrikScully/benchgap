@@ -386,12 +386,13 @@ h1, h2, h3 { font-weight: 400; margin: 0; }
 .more-item:hover { color: var(--ink); }
 .more-item:hover span:first-child { text-decoration: underline; text-underline-offset: 2px; }
 .more-item .cnt { font: 500 .7rem var(--mono); opacity: .6; white-space: nowrap; }
-.more-item.few { color: var(--faint); }
 .more-item[aria-current="true"] { color: var(--accent); font-weight: 600; }
 /* a swipeable row of chips that runs to the screen edges (phones and tablets; each row sets its own display) */
 .chip-row { gap: 6px; overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); }
 .chip-row::-webkit-scrollbar { display: none; }
 .chip-row .chip { flex: none; height: 40px; align-items: center; padding: 0 .9rem; font-size: .875rem; }
+/* the runs of one benchmark, under its leaderboard's title */
+.runs { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; margin: .9rem 0 .6rem; }
 .picker-mobile { display: none; }
 @media (max-width: 960px) { .picker-row { grid-template-columns: 136px 1fr; } }
 /* phones: one big select, plus the other benchmarks of the same capability as a swipeable row */
@@ -413,6 +414,9 @@ h1, h2, h3 { font-weight: 400; margin: 0; }
 .board-head { padding: 1.2rem 0 .35rem; }
 .board-head .h2 { margin-top: .4rem; }
 .board-intro { display: grid; gap: .5rem 2rem; max-width: 68ch; }
+.board-about p { margin: 0; }
+.board-about .runs-note { font-size: .82rem; color: var(--muted); }
+.board-about p + .runs-note { margin-top: .4rem; }
 .board-about { margin: 0; font-size: .9rem; line-height: 1.5; color: var(--ink-2); }
 /* the board's numbers: the "As of ..." lede, then its counts and source, small and muted */
 .board-facts { font-size: .82rem; line-height: 1.45; color: var(--muted); }
@@ -853,14 +857,26 @@ table.list { width: 100%; border-collapse: collapse; font-size: .86rem; }
 .eqn { font: .86rem var(--mono); background: var(--paper-2); padding: .55rem .8rem; border-radius: 8px; overflow-x: auto; white-space: nowrap; }
 
 /* --- method page ---------------------------------------------------------- */
-.prose { max-width: 70ch; }
+.prose > * { max-width: 43.75rem; }   /* a readable line; the sources table takes the page's width */
+.prose > .src-table { max-width: none; }
 .prose p, .prose li { color: var(--ink-2); }
 .prose h2 { font-family: var(--serif); font-size: 1.9rem; margin: 2.2rem 0 .5rem; }
 .prose code, .list td code, .section > p code { font: .85em var(--mono); background: var(--paper-2); padding: .06rem .32rem; border-radius: 4px; }
 .prose .formula { font: 1rem var(--mono); background: var(--card); border: 1px solid var(--rule); border-radius: 8px; padding: .8rem 1rem; overflow-x: auto; }
+/* the data sources (method page): wider than the text, so it scrolls in its box */
+/* a source a row, and there are many: the table scrolls in itself, under its header */
+.src-table { max-height: min(560px, 70vh); overflow: auto; margin: .8rem 0; border: 1px solid var(--rule); border-radius: 8px; }
+.src-table:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.src-table table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .82rem; }
+.src-table thead th { position: sticky; top: 0; z-index: 1; background: var(--paper); }
+.src-table tbody tr:last-child td { border-bottom: 0; }
+.src-table td, .src-table th { border-bottom: 1px solid var(--rule); padding: .5rem .6rem; text-align: left; vertical-align: top; white-space: nowrap; }
+.src-table td:nth-child(1), .src-table td:nth-child(6), .src-table td:nth-child(7), .src-table td:last-child { white-space: normal; }
+.src-table td:nth-child(6), .src-table td:nth-child(7) { min-width: 7.5rem; }
+.src-table td:last-child { min-width: 17rem; }
 .tier-table { width: 100%; border-collapse: collapse; margin: .8rem 0; font-size: .9rem; }
 .tier-table td, .tier-table th { border-bottom: 1px solid var(--rule); padding: .55rem .5rem; text-align: left; vertical-align: top; }
-.tier-table th { font: 600 .68rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border-bottom-color: var(--ink); }
+.src-table th, .tier-table th { font: 600 .68rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border-bottom-color: var(--ink); }
 .jump { display: none; }
 @media (max-width: 960px) {
   /* wrapped, not scrolled: every section of the page is in sight */

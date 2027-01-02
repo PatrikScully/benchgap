@@ -79,6 +79,8 @@ export function setSite(data) {
   // the site shows only what the backend lists (Snapshot::LISTED); counts come listed already
   ix.listed = D.benchmarks.filter((b) => b.listed);
   ix.home = D.meta.home;   // the home page's benchmark (Snapshot::home)
+  // the benchmarks with several runs (src/Runs.php): every run's id => its group
+  ix.runs = new Map(D.runs.flatMap((g) => g.runs.map((r) => [r.id, g])));
   ix.listedModels = D.models.filter((m) => m.listed);
   ix.benchesByCap = byCapability(ix.listed, (b) => b.capability).map(([id, benches]) => ({ cap: ix.cap.get(id), benches }));
 }
@@ -104,6 +106,8 @@ export const visible = (s) =>
 const keyPath = (key) => key.split("/").map(encodeURIComponent).join("/");   // each segment escaped (a key may hold a '#')
 export const benchHref = (b) => `/b/${keyPath(b.key)}`;
 export const modelHref = (m) => `/model/${encodeURIComponent(m.slug)}`;
+// the run that stands for benchmark x in the picker: x itself, unless it is one of several runs (src/Runs.php)
+export const lead = (x) => ix.runs.has(x.id) ? ix.bench.get(ix.runs.get(x.id).lead) : x;
 // a calibration's page, by its pair of benchmarks (ids): the mapping ids change with every rebuild
 export const mappingHref = (from, to) => `/calibration/${keyPath(ix.bench.get(from).key)}/to/${keyPath(ix.bench.get(to).key)}`;
 

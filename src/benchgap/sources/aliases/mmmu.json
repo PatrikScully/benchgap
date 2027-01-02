@@ -1,0 +1,25 @@
+{
+ "note": "The names in MMMU's leaderboard_data.json, without 'w/o tools' and the like. Those the site had an MMMU-Pro score for on 2026-12-31 had the same one there, but for Claude Opus 4.6 (with tools on the site) and Gemini 3.1 Pro.",
+ "accept": {
+  "Claude Opus 4.6": "claude-opus-4-6",
+  "GPT-5 w/ thinking": "gpt-5",
+  "GPT-5.2 Thinking": "gpt-5-2",
+  "GPT-5.4 Thinking": "gpt-5-4",
+  "Gemini 3.0 Flash": "gemini-3-flash",
+  "Gemini 3.0 Pro": "gemini-3-pro",
+  "Gemini 3.1 Flash-Lite Thinking (High)": "gemini-3-1-flash-lite",
+  "Gemini 3.1 Pro Thinking (High)": "gemini-3-1-pro",
+  "Muse Spark Thinking": "muse-spark",
+  "Qwen3-VL 235B-A22B": "qwen3-vl-235b-a22b-instruct"
+ },
+ "deny": {
+  "Claude 3.5 Sonnet": "the snapshot of June 2024; two snapshots, one slug",
+  "Claude Sonnet 4.5": "with or without thinking is not stated, and the site keeps them apart",
+  "GPT-4o (0513)": "three snapshots, one slug",
+  "GPT-5 w/o thinking": "the site has the run with thinking",
+  "Gemini 1.5 Pro (0523)": "two snapshots, one slug",
+  "Gemini 1.5 Pro (0801)": "two snapshots, one slug",
+  "Gemini 2.5 Pro 05-06": "preview before the stable model",
+  "Gemini 3.0 Deep-Think": "a mode of its own, not Gemini 3 Pro"
+ }
+}

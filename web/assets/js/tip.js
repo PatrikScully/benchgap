@@ -1,7 +1,7 @@
 /* The tooltip on every score (and on any element with data-tiptext): hovered or focused on a
  * desktop, a sheet from the bottom on touch screens. */
 import { html, render, nothing } from "./vendor/lit-html.js";
-import { $, ix, pct, load, scoreUrl, remember, methodLabel, benchLabel, benchHref, mappingHref } from "./core.js";
+import { $, D, ix, pct, load, scoreUrl, remember, methodLabel, benchLabel, benchHref, mappingHref } from "./core.js";
 
 const tip = $("#tip");
 
@@ -10,13 +10,13 @@ export const sourceList = (s, link) =>
   s.via.from.map((f, i) => {
     const label = benchLabel(f.b);
     const fb = ix.bench.get(f.b);
-    return html`${i ? ", " : ""}${link && fb ? html`<a href="${benchHref(fb)}">${label}</a>` : label} = ${f.v == null ? "?" : pct(f.v) + "%"}`;
+    return html`${i ? ", " : ""}${link && fb?.listed ? html`<a href="${benchHref(fb)}">${label}</a>` : label} = ${f.v == null ? "?" : pct(f.v) + "%"}`;
   });
 
 // the model's name, heading the sheet (the hover tooltip sits next to it)
 const modelLine = (s) => html`<div class="h3">${ix.model.get(s.m).name}</div>`;
-// the calibration an estimate came from, if it came from a single one
-export const fitHref = (s) => (s.s === "e" && s.via && s.via.kind === "uni" ? mappingHref(s.via.from[0].b, s.b) : "");
+// the calibration an estimate came from, if it came from a single one that has a page (one from an unlisted benchmark has none)
+export const fitHref = (s) => (s.s === "e" && s.via && s.via.kind === "uni" && ix.bench.get(s.via.from[0].b)?.listed ? mappingHref(s.via.from[0].b, s.b) : "");
 
 function describeEstimate(s, link) {
   const b = ix.bench.get(s.b);
@@ -29,11 +29,12 @@ function describeEstimate(s, link) {
     : html`<div class="t-note">Low cross-validated error, inside the fitted range.</div>`;
   return html`${head}<div class="t-v"><i>≈ ${pct(s.v)}%</i> <span class="t-note">± ${pct(s.sd)} pp</span></div><div>Estimated from ${sourceList(s, link)} via ${methodLabel(s.method)}, fitted on ${s.via.n} models measured on both.</div>${why}<div class="t-note">Not a measured score.</div>`;
 }
-const HARNESSES = { "artificial-analysis": "Artificial Analysis", "vals-ai": "Vals AI" };
+const HARNESSES = { "artificial-analysis": "Artificial Analysis", "vals-ai": "Vals AI", "epoch-ai": "Epoch AI" };
 const harnessNote = (b) => HARNESSES[b.harness] ? `Run by ${HARNESSES[b.harness]}.` : "A published result.";
 function describeMeasured(s, link) {
+  const from = D.meta.sources.find((d) => d.id === s.d);   // (not on a matrix cell)
   const b = ix.bench.get(s.b);
-  return html`<div class="t-h">${b.label} · measured</div>${link ? modelLine(s) : nothing}<div class="t-v">${pct(s.v)}%</div><div class="t-note">${harnessNote(b)}</div>`;
+  return html`<div class="t-h">${b.label} · measured</div>${link ? modelLine(s) : nothing}<div class="t-v">${pct(s.v)}%</div><div class="t-note">${harnessNote(b)}${from ? ` Data: ${from.name}, ${from.license}, ${s.q || from.tier}, retrieved ${s.t}.` : ""}</div>`;
 }
 
 let tipEl = null;        // element the tooltip currently describes

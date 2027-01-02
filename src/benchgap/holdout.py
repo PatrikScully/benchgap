@@ -1,11 +1,10 @@
-"""The masked-holdout evaluation of the whole pipeline, stored in the database.
+"""The end-to-end validation of the whole pipeline, stored in the database.
 
-The evaluation is the paper's: measured cells are masked, every fitted table is
-wiped, the pipeline is fully refit on the reduced data, and the masked cells are
-scored against their held-out truth (holdout_eval.py in the paper's artifact).
-Its runs are measured artifacts of one data snapshot, so they are not recomputed
-daily; holdout_results.json ships with the package (like the harness-tax seed
-registry) and ``benchgap holdout`` re-stores it after every database rebuild.
+scripts/holdout_eval.py hides measured scores, fits everything again without them and compares
+the estimates with the hidden scores. It takes a while and measures the method more than the day's
+data, so it is run by hand when the method or the sources change. holdout_results.json ships with
+the package (like the harness-tax seed registry), and ``benchgap holdout`` stores it again after
+every database rebuild.
 """
 from __future__ import annotations
 
@@ -16,6 +15,20 @@ from pathlib import Path
 from typing import Optional
 
 from .db import HOLDOUT_SCHEMA
+
+
+def estimates(conn: sqlite3.Connection, where: str = "1") -> dict[tuple[int, int], dict]:
+    """Every estimate by (model, version), with what its confidence and its ± go by: the error (loo), R² and
+    number of models of the calibration that made it."""
+    out = {}
+    for model, version, value, told, metrics, n in map(tuple, conn.execute(
+            "SELECT s.model_id, s.version_id, s.value, s.prediction_json, COALESCE(u.metrics_json, mm.metrics_json), COALESCE(u.n_points, mm.n_points)"
+            " FROM scores s LEFT JOIN mappings u ON u.id = s.mapping_id LEFT JOIN multi_mappings mm ON mm.id = s.multi_mapping_id"
+            f" WHERE s.source = 'gapfilled' AND {where}")):
+        metrics = json.loads(metrics)
+        out[model, version] = {"value": value, "loo": metrics["LOO_RMSE"], "r2": metrics["R2"], "n": n,
+                               "extrapolated": json.loads(told)["extrapolated"]}
+    return out
 
 
 def load_results(path: Optional[Path] = None) -> dict:

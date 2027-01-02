@@ -21,7 +21,7 @@ def make_db(tmp_path: Path):
 
 def test_shipped_results_are_well_formed():
     results = holdout.load_results()
-    assert results["data_retrieved_at"] == "2026-10-08"
+    assert results["data_retrieved_at"] == "2027-01-01"
     runs = results["runs"]
     assert len(runs) == 5
     assert sum(1 for r in runs if r["scheme"] == "random") == 3

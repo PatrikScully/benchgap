@@ -1,0 +1,8 @@
+{
+ "note": "The names in the manifests of ProgramBench's registry, without the effort. Of the two models that the site keeps a thinking and a plain run of, the paper says 'All models use vendor-default hyperparameters': thinking is off unless asked for, and the registry names an effort where one was set.",
+ "accept": {
+  "Claude Haiku 4.5": "claude-haiku-4-5",
+  "Claude Opus 4.6": "claude-opus-4-6"
+ },
+ "deny": {}
+}

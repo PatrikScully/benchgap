@@ -61,8 +61,11 @@ def validate(families: list[dict]) -> None:
 # names normalize to a common base: 'aa-terminal-bench21', 'vals-terminal-bench21'
 # and 'terminalbench21' all become 'terminalbench21'; suffix tokens are stripped
 # whole ('livecodebench-v6' and 'livecodebench-pro' join 'livecodebench')
-_PREFIXES = ("aa-", "vals-", "val-", "vals")
+_PREFIXES = ("aa-", "vals-", "val-", "vals", "epoch-", "openrouter-")
 _SUFFIX_TOKENS = {"v6", "pro", "arcee", "python", "notools", "withtools", "6x", "verifier"}
+# named like another benchmark, but another test or metric: the gap would not be the harness's.
+# Vals counts programs fully solved, "programbench" is the share of hidden tests passed; ExtractBench Pro has other documents
+_ANOTHER_TEST = {"vals-programbench", "extractbench-pro"}
 _EMBEDDED_SUFFIXES = ("notools", "withtools", "arcee")   # inside a token: 'hlenotools' -> 'hle'
 
 
@@ -98,7 +101,8 @@ def detect_families(conn: sqlite3.Connection, families: list[dict],
     ).fetchall()
     groups: dict[str, list[sqlite3.Row]] = {}
     for row in rows:
-        groups.setdefault(normalize_name(row["name"]), []).append(row)
+        if row["name"] not in _ANOTHER_TEST:
+            groups.setdefault(normalize_name(row["name"]), []).append(row)
     candidates = []
     for base, rows in sorted(groups.items()):
         names = [r["name"] for r in rows]

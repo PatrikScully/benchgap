@@ -20,7 +20,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-from .fitting import CANDIDATES, fit_all, predict, select_best  # noqa: E402
+from .fitting import CANDIDATES, fit_all, predict  # noqa: E402
 from .report import (  # noqa: E402
     CAPABILITY_ORDER,
     DEFAULT_MIN_BENCHMARKS,
@@ -93,14 +93,15 @@ def _mapping_figure(
     points = conn.execute(
         "SELECT p.x, p.y, m.slug FROM mapping_points p"
         " JOIN models m ON m.id = p.model_id"
-        " WHERE p.mapping_id = ?",
+        " WHERE p.mapping_id = ?"
+        " ORDER BY p.x, p.y, p.model_id",    # as fit._paired_scores: the cross-validation depends on it
         (mapping["id"],),
     ).fetchall()
     xs = np.array([p["x"] for p in points])
     ys = np.array([p["y"] for p in points])
 
     results = fit_all(xs, ys)
-    best = select_best(results)  # never None: the stored mapping's own method converged on these points
+    best = next(r for r in results if r.method == mapping["method"])  # it converged on these points
     params = json.loads(mapping["params_json"])
     train_range = json.loads(mapping["train_range_json"])
 

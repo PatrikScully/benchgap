@@ -1,0 +1,21 @@
+{
+ "note": "The names in the tables of matharena.ai, with the effort where the site has a thinking and a plain model. 'DeepSeek-v4-Pro' and 'DeepSeek-v4-Flash' are the April checkpoints (the model page says 2026-04-24), 'DeepSeek-V4.1-Flash' the September one: shared.json denies them.",
+ "accept": {
+  "Claude-Opus-4.6 (high)": "claude-opus-4-6-thinking",
+  "Claude-Sonnet-4.5 (Think)": "claude-sonnet-4-5-thinking",
+  "Grok 4 Fast R": "grok-4-fast-reasoning",
+  "Grok 4.1 Fast (Reasoning)": "grok-4-1-fast-reasoning",
+  "Mistral 5 Flash Preview": "mistral-5-flash",
+  "Mistral 5 Nano Preview": "mistral-5-nano",
+  "Qwen3.6-35B": "qwen3-6-35b-a3b"
+ },
+ "deny": {
+  "DeepSeek-v3.1": "run with thinking; the site has the plain mode (AIME 2025 0.498, here 0.908)",
+  "DeepSeek-v3.2-Speciale": "a model of its own, not V3.2",
+  "GPT-5 (High) Agent": "an agent around GPT-5, not the model itself",
+  "Kimi K2 Thinking": "the site has only the Kimi K2 of July 2025",
+  "NVIDIA-Nemotron-3-Super": "site lists a 100B Nemotron 3 Super",
+  "Qwen3-235B-2507-Think": "July thinking model; slugs are the April hybrid and the July instruct",
+  "Qwen3.8-2.4T-A95B": "open weights; not established that they are Qwen3.8 Max"
+ }
+}

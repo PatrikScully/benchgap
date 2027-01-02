@@ -24,11 +24,13 @@ namespace Benchgap;
  * Nor does a model off the main field: its duels are only with models within
  * one field. The main field is the largest set of listed benchmarks linked by
  * the dense models measured on them (two benchmarks are linked when at least
- * LINK of them are measured on both); a model measured on benchmarks apart
- * from it and on none of its own (or, measured on no listed benchmark, estimated
- * only on benchmarks apart from it), such as the routing models of a family of
- * decision benchmarks only they are run on, stands high among a field no
- * general model is in, and its standing would put it on the frontier.
+ * LINK of them, and half of those measured on the smaller one, are measured on
+ * both). A model measured mostly on benchmarks apart from it (or, measured on no
+ * listed benchmark, estimated mostly there), such as the routing models of a
+ * family of decision benchmarks only they are run on, stands high among a field
+ * no general model is in, and its standing would put it on the frontier. One
+ * benchmark that runs both kinds of models neither joins the two fields nor
+ * gives a routing model a standing.
  *
  * The frontier is the top tenth of the dense models (Snapshot::DENSE) by
  * general performance - the strongest field a model can reasonably be held
@@ -45,13 +47,15 @@ final class Compare
     // a model is held against the frontier models sharing at least this share of the most
     // measured benchmarks any of them shares with it (as SHARED_FLOOR, compare.js)
     public const SHARED_FLOOR = 2 / 3;
-    // two listed benchmarks are linked (one field) when at least this many dense models are measured on both
+    // two listed benchmarks are linked (one field) when at least this many dense models are measured on
+    // both, and at least this share of those measured on the smaller of the two
     public const LINK = 5;
+    public const LINK_SHARE = 0.5;
     // the Bradley-Terry fit (strengths()): virtual tied duels per model, the largest change in a
     // log strength that ends it, and the most rounds
     private const PRIOR = 1;
-    private const TOLERANCE = 1e-8;
-    private const MAX_ROUNDS = 5000;
+    private const TOLERANCE = 1e-6;    // (the numbers are shown with 4 digits)
+    private const MAX_ROUNDS = 2000;
 
     /**
      * The compare document of a snapshot: general performance per model, as [model, general,
@@ -78,8 +82,9 @@ final class Compare
         $offField = self::offField(array_intersect_key($measured, $dense));
         $standing = [];   // the models with a standing, by id
         foreach ($scored as $m => $on) {
-            // measured (or, measured nowhere listed, estimated) off the main field only: no standing
-            if (array_diff_key(isset($measured[$m]) ? array_flip($measured[$m]) : $on, $offField)) {
+            // measured (or, measured nowhere listed, estimated) mostly off the main field: no standing
+            $on = isset($measured[$m]) ? array_flip($measured[$m]) : $on;
+            if (2 * count(array_intersect_key($on, $offField)) <= count($on)) {
                 $standing[] = $m;
             }
         }
@@ -177,13 +182,15 @@ final class Compare
     /**
      * The listed benchmarks apart from the main field (as keys): of those the dense models are
      * measured on ($on: dense model id => those benchmarks), the ones outside the largest set
-     * linked by LINK or more dense models measured on both.
+     * linked by the dense models measured on both (LINK, LINK_SHARE).
      */
     private static function offField(array $on): array
     {
         $both = [];   // benchmark id => benchmark id => the dense models measured on both
+        $count = [];   // benchmark id => the dense models measured on it
         foreach ($on as $bs) {
             foreach ($bs as $x) {
+                $count[$x] = ($count[$x] ?? 0) + 1;
                 foreach ($bs as $y) {
                     if ($x !== $y) {
                         $both[$x][$y] = ($both[$x][$y] ?? 0) + 1;
@@ -205,8 +212,8 @@ final class Compare
                 $x = array_pop($stack);
                 if (!isset($field[$x])) {
                     $field[$x] = true;
-                    foreach ($both[$x] ?? [] as $y => $count) {
-                        if ($count >= self::LINK) {
+                    foreach ($both[$x] ?? [] as $y => $n) {
+                        if ($n >= self::LINK && $n >= self::LINK_SHARE * min($count[$x], $count[$y])) {
                             $stack[] = $y;
                         }
                     }

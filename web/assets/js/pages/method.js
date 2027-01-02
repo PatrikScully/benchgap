@@ -1,6 +1,6 @@
 /* The method: how the gaps are filled, and when not to trust it. */
 import { html } from "../vendor/lit-html.js";
-import { ABOUT, D, pct, setMeta, show } from "../core.js";
+import { ABOUT, D, ix, pct, setMeta, show } from "../core.js";
 import { pageHead } from "../ui.js";
 
 // the end-to-end validation section: the holdout evaluation's headline numbers, from the site
@@ -10,36 +10,49 @@ function validated() {
   if (!h) return html`<p>The pipeline's end-to-end validation (masking measured scores, refitting everything and
       scoring the masked cells against their truth) has not been stored in this database yet.</p>`;
   const lv = h.by_level_mae_pp;
-  const inflation = Object.values(h.label_inflation_rmse);
+  const inflation = Object.values(h.label_inflation_rmse), more = (x) => ((x - 1) * 100).toFixed(0);
   return html`<p>The whole pipeline was tested by masking a share of the measured scores, wiping every fitted
       table, refitting everything on what's left and scoring the masked cells against their held-out truth.
       On ${h.n_runs} runs (${h.random_mae_pp[0].toFixed(1)} ± ${h.random_mae_pp[1].toFixed(1)} pp MAE on the random-mask seeds),
       the estimates fill ${pct(h.random_coverage[0], 0)}%–${pct(h.random_coverage[1], 0)}% of masked cells at
       <b>${h.random_mae_pp[0].toFixed(1)} pp</b> mean absolute error — ${h.pipeline_vs_svd2_pct.toFixed(0)}% lower than a
-      matrix-completion baseline on the same cells, whose error on the cells the pipeline refuses is nearly double its own.
+      matrix-completion baseline on the same cells, whose error on the cells the pipeline refuses is ${h.svd2_on_refused_mae_pp.toFixed(1)} pp.
       The confidence levels above are correctly ordered — realized error ${lv.high.toFixed(1)} / ${lv.medium.toFixed(1)} /
       ${lv.low.toFixed(1)} pp (high/medium/low) — but the ± labels are selected minima and understate the realized RMSE
-      by roughly 40–70% (×${Math.min(...inflation).toFixed(1)}–${Math.max(...inflation).toFixed(1)}).
+      by roughly ${more(Math.min(...inflation))}–${more(Math.max(...inflation))}% (×${Math.min(...inflation).toFixed(1)}–${Math.max(...inflation).toFixed(1)}).
       Reweighted to the confidence mix of the published matrix, a published estimate should be expected to carry about
       <b>${h.reweighted.mae_pp.toFixed(1)} pp MAE</b> (${h.reweighted.rmse_pp.toFixed(1)} pp RMSE), and a model with a single
       measured score gets estimates for only ${pct(h.sparse_coverage.k1, 0)}% of its remaining benchmarks
       (${h.sparse_mae_pp.k1.toFixed(1)} pp MAE where it does).</p>`;
 }
 
+// the data sources: licenses, credits, what was changed, and how fresh each is (Pages::sourcesSection)
+const SOURCES_NOTE = "Independent: measured by a third party or by the benchmark's owner. Vendor-reported: published by the model's maker. "
+  + "Archived: no longer updated; many of these were also published by the model's maker. Where there are several scores of one model on one benchmark, the best of these in this order is shown, "
+  + "except that an archived score is replaced only on a benchmark that its source still updates.";
+const newest = (s) => s.newest_model ? `${ix.modelBySlug.get(s.newest_model)?.name || s.newest_model}${s.newest_release ? `, ${s.newest_release}` : ""}` : "—";
+const sourcesTable = () => html`<p>${SOURCES_NOTE}</p><div class="src-table" tabindex="0" role="region" aria-label="Data sources and licenses"><table>
+          <thead><tr><th>Source</th><th>Quality</th><th>Scores</th><th>Retrieved</th><th>Last change</th><th>Newest model</th><th>License</th><th>Credit and changes</th></tr></thead>
+          <tbody>${D.meta.sources.map((s) => html`<tr><td><a href="${s.url}" rel="noopener" target="_blank">${s.name}</a></td><td>${s.tier}</td><td class="mono">${s.n_measured}</td><td>${s.frozen ? `frozen ${s.frozen}` : s.fetched || s.retrieved_at || "—"}</td><td>${s.changed || "—"}</td><td>${newest(s)}</td><td><a href="${s.license_url}" rel="noopener" target="_blank">${s.license}</a></td><td>${s.attribution.replace(/\.$/, "")}. Modified: ${s.changes}</td></tr>`)}</tbody>
+        </table></div>`;
+
 export function renderMethod() {
   const r = D.meta.confidence_levels, g = D.meta.quality_gate, c = D.meta.counts.confidence;
   setMeta("How missing benchmark scores are estimated", "How benchgap estimates missing LLM benchmark scores: calibration curves, multivariate mappings, leave-one-out validation and confidence levels.");
   show(html`<div class="page">
       ${pageHead("Method", "How the gaps are filled, and when not to trust it", ABOUT)}
-      <nav class="jump chip-row" aria-label="On this page">${[["data", "The data"], ["calibrating", "Calibrating"], ["together", "Several together"], ["filling", "Filling a gap"], ["confidence", "Confidence"], ["validated", "Validated"], ["views", "Analysis views"], ["harness", "Harness tax"], ["caveats", "Caveats"]]
+      <nav class="jump chip-row" aria-label="On this page">${[["data", "The data"], ["sources", "Sources and licenses"], ["calibrating", "Calibrating"], ["together", "Several together"], ["filling", "Filling a gap"], ["confidence", "Confidence"], ["validated", "Validated"], ["views", "Analysis views"], ["harness", "Harness tax"], ["caveats", "Caveats"]]
         .map(([id, label]) => html`<a class="chip" href="#${id}">${label}</a>`)}</nav>
       <article class="prose">
         <h2 id="data">The data</h2>
-        <p>Measured scores come from public evaluation leaderboards and model reports, compiled by
-        <a href="https://benchlm.ai/data" rel="noopener" target="_blank">BenchLM.ai</a> (harness: ${D.meta.harnesses.join(", ")}),
-        retrieved ${D.meta.retrieved_at || ""}. Every score is stored as a fraction and shown as a percentage. Each benchmark belongs to a
+        <p>Measured scores come from public evaluation leaderboards and model reports, from the
+        sources below (harness: ${D.meta.harnesses.join(", ")}). ${D.meta.counts.archived ? `${D.meta.counts.archived} of the ${D.meta.counts.measured} measured scores are no longer updated. ` : ""}Every score is stored as a fraction and shown as a percentage. Each benchmark belongs to a
         <b>capability</b> group (agentic terminal, agentic tools, knowledge, vision, …). Benchmarks are only ever calibrated against
         benchmarks of the same capability: a model never run on a vision benchmark keeps that gap instead of inheriting a score from text benchmarks.</p>
+        <p>A benchmark is shown only if at least ${D.meta.listed.min_measured} models were measured on it and at least ${D.meta.listed.min_measured_pct}% of its scores are measured. Otherwise its leaderboard would be
+        hardly more than estimates. Its measured scores still help to estimate scores on other benchmarks.</p>
+        <h3 id="sources">Data sources and licenses</h3>
+        ${sourcesTable()}
 
         <h2 id="calibrating">Calibrating one benchmark against another</h2>
         <p>For every ordered pair of same-capability benchmarks with at least ${g.min_pairs} models measured on both, ${g.n_candidates} monotone curve families are fitted

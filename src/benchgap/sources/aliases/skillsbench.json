@@ -1,0 +1,10 @@
+{
+ "note": "The site's SkillsBench column has these runs on the plain models: same scores on 2026-12-31.",
+ "accept": {
+  "claude-haiku-4-5": "claude-haiku-4-5",
+  "claude-opus-4-5": "claude-opus-4-5",
+  "claude-opus-4-6": "claude-opus-4-6",
+  "claude-sonnet-4-5": "claude-sonnet-4-5"
+ },
+ "deny": {}
+}

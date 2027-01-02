@@ -17,6 +17,10 @@ namespace Benchgap;
  */
 final class Pages
 {
+    // SOURCES_NOTE, assets/js/pages/method.js
+    private const SOURCES_NOTE = 'Independent: measured by a third party or by the benchmark\'s owner. Vendor-reported: published by the model\'s maker. '
+        . 'Archived: no longer updated; many of these were also published by the model\'s maker. Where there are several scores of one model on one benchmark, the best of these in this order is shown, '
+        . 'except that an archived score is replaced only on a benchmark that its source still updates.';
     private const ABOUT = 'benchgap is an LLM benchmark leaderboard that fills in the missing scores. Most models are only '
         . 'ever run on a handful of benchmarks, so benchgap calibrates benchmarks against each other on the models '
         . 'measured on both, then estimates each missing score with its cross-validated error and a confidence level. '
@@ -80,7 +84,7 @@ final class Pages
         $set('meta[property="og:url"]', 'content', $url);
         $dataset = $doc->getElementById('ld-dataset');
         $dataset->textContent = json_encode(
-            json_decode($dataset->textContent, true) + ['dateModified' => $this->index['generated_at']],
+            json_decode($dataset->textContent, true) + ['dateModified' => $this->index['generated_at'], 'isBasedOn' => array_column($this->index['data_sources'], 'url')],
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT
         );
         $doc->getElementById('data-date')->textContent = $this->date;
@@ -209,7 +213,7 @@ final class Pages
         $table = $this->table(['#', 'Model', 'Score', 'Source'], $rows);
         $about = $b['description'] ? '<p class="board-about">' . self::esc($b['description']) . '</p>' : '';
         $lead = $about . '<p class="lede">' . self::esc($this->benchmarkLead($b, $scores)) . '</p>';
-        $source = $b['source_url'] ? '<p>Measured scores: <a href="' . self::esc($b['source_url']) . '">' . self::esc(self::host($b['source_url'])) . '</a>.</p>' : '';
+        $source = $this->boardSources($b, $scores) . $this->otherRuns($key);
         $all = '<section class="section"><h2 class="h2">All leaderboards</h2>' . $this->benchmarkList() . '</section>';
         if ($home) {
             return $this->result(self::HOME_TITLE, self::HOME_DESCRIPTION, '/',
@@ -221,6 +225,33 @@ final class Pages
             "{$b['label']} leaderboard: {$b['n_measured']} measured and {$b['n_estimated']} estimated LLM scores, each estimate with its error and confidence.",
             '/b/' . Api::keyPath($key),
             $this->header($this->capabilities[$b['capability']] ?? $b['capability'], "{$b['label']} leaderboard", $lead . $source) . $table . $all);
+    }
+
+    /** the sources of a leaderboard's measured scores (sources, assets/js/pages/board.js), and whether it is still updated */
+    private function boardSources(array $b, array $scores): string
+    {
+        $sources = array_column($this->index['data_sources'], null, 'id');
+        $urls = [];     // by source: its page of the board, or the source itself where each score has its own
+        foreach (array_filter(array_column($scores, 'provenance')) as ['source' => $id, 'url' => $url]) {
+            $urls[$id] = ($urls[$id] ?? $url) === $url ? $url : $sources[$id]['url'];
+        }
+        $links = array_map(fn ($id, $url) => '<a href="' . self::esc($url) . '">' . self::esc($sources[$id]['name']) . '</a> ('
+            . self::esc($sources[$id]['license']) . ($sources[$id]['frozen'] ? ", frozen {$sources[$id]['frozen']}" : '') . ')', array_keys($urls), $urls);
+        return $links ? '<p>Measured scores: ' . implode(', ', $links) . '.'
+            . ($b['status'] === 'archived' ? " No longer updated: as of {$b['retrieved_at']}."
+                : ($b['n_archived'] ? " {$b['n_archived']} of these {$b['n_measured']} scores are no longer updated." : '')) . '</p>' : '';
+    }
+
+    /** links to the other runs of the same benchmark (the "Run by" switch, assets/js/pages/board.js) */
+    private function otherRuns(string $key): string
+    {
+        $links = [];
+        foreach (Runs::others($key) as $other => $by) {
+            if (isset($this->benchmarks[$other])) {
+                $links[] = $this->link($this->benchmarks[$other]) . ($by === 'Published' ? ' (published results)' : " (run by $by)");
+            }
+        }
+        return $links ? '<p>Other runs of this benchmark, whose scores can differ: ' . implode(', ', $links) . '.</p>' : '';
     }
 
     public function model(string $slug): ?array
@@ -442,16 +473,15 @@ final class Pages
                 . '<br><span class="muted">' . self::esc(implode(' · ', array_filter([
                     $p['tier'] ?? 'untiered', $p['pair_type'], $p['same_item_set'],
                     $p['status'] === 'candidate' ? 'candidate family' : null,
-                    $p['low_overlap'] ? 'low overlap' : null,
                     $p['family_id'],
                 ]))) . '</span>',
             $p['n_models'],
-            $p['mean_abs_pp'] === null ? '—' : number_format($p['mean_abs_pp'], 1) . ' pp',
+            number_format($p['mean_abs_pp'], 1) . ' pp',
             $p['kendall_tau'] === null ? '—' : number_format($p['kendall_tau'], 2),
-            ($p['n_models'] === 0 || ($p['n_positive'] + $p['n_negative']) === 0)
+            ($p['n_positive'] + $p['n_negative']) === 0
                 ? '—'
                 : "{$p['n_positive']} up / {$p['n_negative']} down",
-        ], array_filter($doc['pairs'], fn ($p) => $p['n_models'] > 0));   // the biggest disagreement first (Snapshot); as app.js, none with no model on both
+        ], $doc['pairs']);   // the biggest disagreement first (Snapshot)
         $outliers = count($doc['audit']['outliers']);
         return $this->result('The harness tax: how much harnesses disagree',
             'How much the same benchmark\'s measured scores disagree across harnesses and run protocols, benchmark family by family. Measured scores only.',
@@ -463,8 +493,8 @@ final class Pages
             . $this->table(['Pair', 'Models', 'Mean |Δ|', 'Kendall τ', 'Direction'], $rows)
             . '<p class="muted">Measured scores only, never estimates; every per-model delta keeps both scores\' retrieval '
                 . 'dates and source URLs in the <a href="/api/v1/harness-tax.json">API</a>. Families whose item sets are not '
-                . 'verified are flagged and stay out of the headline aggregates; low-overlap pairs are greyed on the '
-                . '<a href="/harness-tax">interactive page</a>; ' . $outliers . ' per-model delta' . ($outliers === 1 ? '' : 's')
+                . 'verified are flagged and stay out of the headline aggregates; pairs with fewer than 5 models measured on both '
+                . 'are left out; ' . $outliers . ' per-model delta' . ($outliers === 1 ? '' : 's')
                 . ' beyond 20 pp sit in the audit queue.</p>');
     }
 
@@ -480,7 +510,22 @@ final class Pages
         return $this->result('How missing benchmark scores are estimated',
             'How benchgap estimates missing LLM benchmark scores: calibration curves, multivariate mappings, leave-one-out validation and confidence levels.', '/method',
             $this->header('Method', 'How the gaps are filled, and when not to trust it', '<p class="lede">' . self::esc(self::ABOUT) . '</p>')
-            . '<ul>' . implode('', array_map(fn ($item) => "<li>$item</li>", $this->rules())) . '</ul>');
+            . '<ul>' . implode('', array_map(fn ($item) => "<li>$item</li>", $this->rules())) . '</ul>' . $this->sourcesSection());
+    }
+
+    /** The data sources: licenses, credits, what was changed, and how fresh each is (sourcesTable, assets/js/pages/method.js) */
+    private function sourcesSection(): string
+    {
+        $a = fn (string $url, string $text) => '<a href="' . self::esc($url) . '" rel="noopener" target="_blank">' . self::esc($text) . '</a>';
+        return '<section class="section"><h2 class="h2" id="sources">Data sources and licenses</h2><p>' . self::esc(self::SOURCES_NOTE) . '</p>'
+            . $this->table(['Source', 'Quality', 'Scores', 'Retrieved', 'Last change', 'Newest model', 'License', 'Credit and changes'], array_map(fn ($s) => [
+                $a($s['url'], $s['name']), self::esc($s['tier']), $s['n_measured'],
+                $s['frozen'] ? "frozen {$s['frozen']}" : ($s['fetched'] ?? $s['retrieved_at'] ?? '—'),
+                $s['changed'] ?? '—',
+                isset($s['newest_model']) ? self::esc($this->models[$s['newest_model']]['name'] ?? $s['newest_model']) . ($s['newest_release'] ? ", {$s['newest_release']}" : '') : '—',
+                $a($s['license_url'], $s['license']),
+                self::esc(rtrim($s['attribution'], '.') . ". Modified: {$s['changes']}"),
+            ], $this->index['data_sources'])) . '</section>';
     }
 
     public function publications(): array
@@ -667,17 +712,21 @@ final class Pages
     {
         $c = $this->index['counts'];
         $t = $c['confidence'];
+        $frozen = array_filter(array_column($this->index['data_sources'], 'frozen'));
         return "As of {$this->date}: {$c['models']} models, {$c['benchmarks']} benchmark versions, {$c['measured']} measured and "
             . "{$c['estimated']} estimated scores ({$t['high']} high, {$t['medium']} medium and {$t['low']} low confidence). "
             . 'Measured scores come from public leaderboards (harnesses: ' . implode(', ', $this->index['harnesses']) . '), '
-            . 'as collected by BenchLM.ai (https://benchlm.ai/data, CC BY-NC 4.0); the estimates are benchgap\'s.';
+            . 'as collected by ' . implode(', ', array_map(fn ($s) => "{$s['name']} ({$s['url']}, {$s['license']}" . ($s['frozen'] ? ", frozen at {$s['frozen']}" : '') . ')', $this->index['data_sources']))
+            . '; the estimates are benchgap\'s.' . ($frozen ? " {$c['archived']} of the {$c['measured']} measured scores are no longer updated: they are from a copy frozen on "
+                . implode(' and ', $frozen) . ', or from benchmarks closed since.' : '');
     }
 
     /** the leaderboard's lede (benchLead, assets/js/pages/board.js), from its scores (highest first) */
     private function benchmarkLead(array $b, array $scores): string
     {
         $top = array_values(array_filter($scores, fn ($s) => $s['source'] === 'measured'))[0] ?? null;
-        $lead = $top ? "As of {$this->date}, the highest measured score on {$b['label']} is " . self::pct($top['score']) . '% by '
+        // the day of that score, not of the newest one: it may be from the copy that is no longer updated
+        $lead = $top ? 'As of ' . ($top['provenance']['retrieved_at'] ?? $b['retrieved_at'] ?? $this->date) . ", the highest measured score on {$b['label']} is " . self::pct($top['score']) . '% by '
             . $this->models[$top['model']]['name'] . '.' : '';
         $n = $b['n_estimated'];
         if ($n) {
@@ -690,7 +739,7 @@ final class Pages
     /** the model page's lede (modelLead, assets/js/pages/model.js) */
     private function modelLead(array $m): string
     {
-        return "As of {$this->date}, {$m['name']} ({$m['provider_name']}) has measured scores on {$m['n_measured']} benchmark"
+        return 'As of ' . ($m['retrieved_at'] ?? $this->date) . ", {$m['name']} ({$m['provider_name']}) has measured scores on {$m['n_measured']} benchmark"
             . ($m['n_measured'] === 1 ? '' : 's') . ($m['n_estimated'] ? " and estimated scores on {$m['n_estimated']} more" : '') . '.';
     }
 
@@ -701,6 +750,7 @@ final class Pages
         $r = $this->index['confidence_levels'];
         $rules = [
             'Measured scores come from public evaluation leaderboards and are never altered; each benchmark is calibrated only against benchmarks of the same capability.',
+            'A benchmark is shown only if at least ' . Snapshot::LISTED['min_measured'] . ' models were measured on it and at least ' . Snapshot::LISTED['min_measured_pct'] . '% of its scores are measured. The scores of the others still help to make estimates.',
             "For every ordered pair of benchmarks with at least {$g['min_pairs']} models measured on both, {$g['n_candidates']} monotone curves are fitted "
                 . 'and the rising one with the lowest leave-one-out cross-validated error is kept (a falling fit is an overfit to too few models, never a calibration). That error, in percentage points, is the ± shown with every estimate.',
             "A pair keeps no calibration unless its best curve reaches R² ≥ {$g['min_r2']} and an error of at most {$g['max_loo_pp']} pp; such gaps stay empty.",
@@ -722,11 +772,12 @@ final class Pages
             $rules[] = sprintf(
                 'The whole pipeline is validated end to end: masking measured scores and refitting everything, estimates fill about %d%% of masked cells at about %.1f pp mean absolute error '
                     . '(%d%% lower than a matrix-completion baseline on the same cells); the confidence levels are correctly ordered (%.1f / %.1f / %.1f pp realized MAE for high/medium/low), '
-                    . 'though the ± labels understate the realized RMSE by roughly 40–70%%; reweighted to the published mix, a published estimate should be expected to carry about %.1f pp MAE (%.1f pp RMSE).',
-                100 * $h['random_coverage'][0],
+                    . 'though the ± labels understate the realized RMSE by roughly %.0f–%.0f%%; reweighted to the published mix, a published estimate should be expected to carry about %.1f pp MAE (%.1f pp RMSE).',
+                round(100 * $h['random_coverage'][0]),
                 $h['random_mae_pp'][0],
                 (int) round($h['pipeline_vs_svd2_pct']),
                 $lv['high'], $lv['medium'], $lv['low'],
+                100 * (min($h['label_inflation_rmse']) - 1), 100 * (max($h['label_inflation_rmse']) - 1),
                 $h['reweighted']['mae_pp'], $h['reweighted']['rmse_pp'],
             );
         }
@@ -910,11 +961,5 @@ final class Pages
     private static function esc(string|int|float $s): string
     {
         return htmlspecialchars((string) $s, ENT_QUOTES);
-    }
-
-    /** The site a URL points to, for link text: "https://benchlm.ai/benchmarks/x" -> "benchlm.ai". */
-    private static function host(string $url): string
-    {
-        return preg_replace('/^www\./', '', parse_url($url, PHP_URL_HOST) ?: $url);
     }
 }

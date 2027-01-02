@@ -1,0 +1,18 @@
+{
+ "note": "The names in JobBench's two files. The site's JobBench column has the Claude Code runs of Opus 4.5, Opus 4.6, Sonnet 4.5 and Haiku 4.5 on the plain models: same scores on 2026-12-31.",
+ "accept": {
+  "Claude Haiku 4.5": "claude-haiku-4-5",
+  "Claude Opus 4.5": "claude-opus-4-5",
+  "Claude Opus 4.6": "claude-opus-4-6",
+  "Claude Sonnet 4": "claude-4-sonnet",
+  "Claude Sonnet 4.5": "claude-sonnet-4-5",
+  "Qwen 3.5 Plus": "qwen3-5-plus",
+  "Qwen 3.8 Max": "qwen3-8-max"
+ },
+ "deny": {
+  "Claude Fable 5": "run with fallback to Claude Opus 4.8 on refusals, as the page says",
+  "Claude Opus 4": "with or without thinking is not stated; the site has this score on Claude 4.1 Opus",
+  "Grok 4.2 Fast": "the site has no model of this name",
+  "Nemotron 3 Ultra": "run on an FP4 build (docs/score-updates/2026-09-15.md)"
+ }
+}

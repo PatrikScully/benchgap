@@ -1,0 +1,20 @@
+{
+ "note": "Epoch AI's 'Model version' names read differently than in shared.json. Its runs of the Claude models with a thinking budget belong to the plain model: claude-opus-4-5's Chess Puzzles score on the site is the run with 59K thinking tokens.",
+ "accept": {
+  "Qwen3-32B": "qwen3-32b-reasoning",
+  "Qwen3-32B_none": "qwen3-32b",
+  "gemini-1-0-pro-001": "gemini-1-0-pro",
+  "gemma-4-31b-it-self-hosted": "gemma-4-31b",
+  "gpt-4o-2024-08-06": "gpt-4o",
+  "qwen-max-2025-01-25": "qwen2-5-max",
+  "claude-3-7-sonnet-20250219": "claude-3-7-sonnet",
+  "claude-opus-4-20250514": "claude-4-opus",
+  "claude-haiku-4-5-20251001": "claude-haiku-4-5",
+  "claude-opus-4-5-20251101": "claude-opus-4-5",
+  "claude-opus-4-6": "claude-opus-4-6",
+  "claude-sonnet-4-5-20250929": "claude-sonnet-4-5"
+ },
+ "deny": {
+  "qwen3-235b-a22b": "run with or without thinking: not stated, and the site has a model for each"
+ }
+}

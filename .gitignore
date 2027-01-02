@@ -7,12 +7,17 @@ __pycache__/
 
 # pipeline outputs (the database is built from data/seed; see README)
 data/*.db
-# BenchLM's data files and the seed built from them: scripts/build_seed.py --fetch
-data/benchlm/
+# the seed the database is built from: benchgap sources merge
 data/seed/
+# BenchLM's old data files, if kept (scripts/build_seed.py)
+data/benchlm/
+# the sources' last good rows, and the boards carried over from the site: benchgap sources fetch
+# (data/baseline, the frozen copy the site started from, is committed)
+data/sources/
+data/carried/
 data/report.html
 # fit results reused between runs (benchgap fit/multifit --cache .fit-cache)
-.fit-cache/
+.fit-cache*/
 dist/
 build/
 

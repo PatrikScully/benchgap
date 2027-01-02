@@ -204,7 +204,7 @@ function apiNotFound(Request $request): array
     return $doc + Api::searchHow() + ['endpoints' => array_map(fn ($e) => Api::SITE_URL . "/api/v1/$e", Api::ENDPOINTS)];
 }
 
-// the whole snapshot, its mappings with their curves and points
+// the whole snapshot, its mappings with their curves and points and its estimates with their calibrations
 function wholeSnapshot(): array
 {
     $mappings = (function (): Generator {
@@ -212,7 +212,13 @@ function wholeSnapshot(): array
             yield Snapshot::plotted($m);
         }
     })();
-    return array_replace(snapshot(), ['mappings' => $mappings]);
+    $scores = (function (): Generator {
+        foreach (snapshot()['scores'] as $s) {
+            yield Snapshot::explained($s);
+        }
+    })();
+    return array_replace(snapshot(), ['mappings' => $mappings, 'scores' => $scores,
+        'cross_mappings' => json_decode(snapshot()['cross_mappings'], true)]);
 }
 
 // a document (JSON unless a string of $type)

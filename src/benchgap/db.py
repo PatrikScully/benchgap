@@ -16,7 +16,27 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Optional
 
+from .sources import registry
+
 SCHEMA = """
+-- where measured scores come from, with each source's license (sources.json)
+CREATE TABLE IF NOT EXISTS data_sources (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    license     TEXT NOT NULL,
+    license_url TEXT NOT NULL,
+    attribution TEXT NOT NULL,
+    changes     TEXT NOT NULL,
+    tier        TEXT NOT NULL,    -- independent, vendor-reported or archived (sources/rows.py)
+    frozen      TEXT,             -- the date of its last data, if it is no longer updated
+    -- how fresh it is (benchgap sources check), for the sources that are updated:
+    fetched     TEXT,             -- its last good fetch
+    changed     TEXT,             -- the last one in which a score was new, different or gone
+    newest_model   TEXT,          -- the slug of its most recently released model
+    newest_release TEXT
+);
+
 CREATE TABLE IF NOT EXISTS benchmarks (
     id         INTEGER PRIMARY KEY,
     name       TEXT NOT NULL UNIQUE,
@@ -121,6 +141,9 @@ CREATE TABLE IF NOT EXISTS scores (
     ci95_hi          REAL,
     retrieved_at    TEXT,
     created_at       TEXT NOT NULL DEFAULT (datetime('now')),
+    data_source      TEXT REFERENCES data_sources(id),  -- a measured score's origin
+    source_url       TEXT,                              -- ... the page or file it is from
+    tier             TEXT,                              -- ... and how good it is: independent, vendor-reported or archived
     UNIQUE (model_id, version_id, source, mapping_id)
 );
 
@@ -220,6 +243,9 @@ MIGRATIONS = [
     ("benchmarks", "description", "ALTER TABLE benchmarks ADD COLUMN description TEXT"),
     ("benchmark_versions", "unit", "ALTER TABLE benchmark_versions ADD COLUMN unit TEXT NOT NULL DEFAULT 'fraction'"),
     ("scores", "multi_mapping_id", "ALTER TABLE scores ADD COLUMN multi_mapping_id INTEGER REFERENCES multi_mappings(id) ON DELETE SET NULL"),
+    ("scores", "data_source", "ALTER TABLE scores ADD COLUMN data_source TEXT REFERENCES data_sources(id)"),
+    ("scores", "source_url", "ALTER TABLE scores ADD COLUMN source_url TEXT"),
+    ("scores", "tier", "ALTER TABLE scores ADD COLUMN tier TEXT"),
 ]
 
 
@@ -229,6 +255,12 @@ def init_db(conn: sqlite3.Connection) -> None:
         cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
         if column not in cols:
             conn.execute(ddl)
+    columns = ("id", "name", "url", "license", "license_url", "attribution", "changes", "tier", "frozen")
+    conn.executemany(
+        f"INSERT INTO data_sources ({', '.join(columns)}) VALUES ({', '.join(':' + c for c in columns)})"
+        f" ON CONFLICT (id) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in columns[1:])}",
+        [{c: s[c] for c in columns} for s in registry().values()],
+    )
     conn.commit()
 
 
@@ -310,8 +342,11 @@ def set_measured_score(
     version_id: int,
     value: float,
     retrieved_at: Optional[str] = None,
+    data_source: Optional[str] = None,
+    source_url: Optional[str] = None,
+    tier: Optional[str] = None,
 ) -> None:
-    """Insert or update the single measured score for a (model, version)."""
+    """Insert or update the single measured score for a (model, version), with all there is on its origin."""
     row = conn.execute(
         "SELECT id FROM scores"
         " WHERE model_id = ? AND version_id = ? AND source = 'measured'",
@@ -319,14 +354,14 @@ def set_measured_score(
     ).fetchone()
     if row is None:
         conn.execute(
-            "INSERT INTO scores (model_id, version_id, value, source, retrieved_at)"
-            " VALUES (?, ?, ?, 'measured', ?)",
-            (model_id, version_id, float(value), retrieved_at),
+            "INSERT INTO scores (model_id, version_id, value, source, retrieved_at, data_source, source_url, tier)"
+            " VALUES (?, ?, ?, 'measured', ?, ?, ?, ?)",
+            (model_id, version_id, float(value), retrieved_at, data_source, source_url, tier),
         )
     else:
         conn.execute(
-            "UPDATE scores SET value = ?, retrieved_at = ? WHERE id = ?",
-            (float(value), retrieved_at, row["id"]),
+            "UPDATE scores SET value = ?, retrieved_at = ?, data_source = ?, source_url = ?, tier = ? WHERE id = ?",
+            (float(value), retrieved_at, data_source, source_url, tier, row["id"]),
         )
 
 

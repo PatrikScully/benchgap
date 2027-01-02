@@ -22,6 +22,7 @@ from .report import (
     render_matrix,
 )
 from .fitting import predict as predict_with
+from .sources.rows import SourceError
 
 DEFAULT_DB = Path("data") / "benchgap.db"
 DEFAULT_SEED = Path("data") / "seed" / "scores.csv"
@@ -115,7 +116,7 @@ def cmd_harness_tax(args: argparse.Namespace) -> None:
     for f in candidates:
         print(f"candidate family (auto-detected, review before promoting): {f['family_id']}"
               f" [{f['versions'][0]['name']} + {len(f['versions']) - 1} more]")
-    for o in analysis["audit"]["outliers"]:
+    for o in analysis["audit"]["outliers"] if args.verbose else []:     # (a public log may not have Artificial Analysis's)
         print(f"audit: |{o['delta_pp']:.1f} pp| on {o['family_id']} (model {o['model_id']})")
     ratio = analysis["aggregates"]["headline"]["ratio"]
     print(
@@ -191,13 +192,22 @@ def cmd_crossfit(args: argparse.Namespace) -> None:
     from .fit import fit_cross_mappings
 
     conn = _conn(args)
+    left = 0
+    if args.minutes:
+        from . import shards
+
+        if not args.cache:
+            sys.exit("error: --minutes needs --cache, where the fits made in time are kept")
+        _, left = shards.fit(conn, "crossfit", 1, 1, Path(args.cache), Path(args.cache), args.minutes * 60, args.jobs)
     cache = FitCache(args.cache, "crossfit")
-    summary = fit_cross_mappings(conn, jobs=args.jobs, cache=cache)
+    summary = fit_cross_mappings(conn, jobs=args.jobs, cache=cache, made_only=bool(args.minutes))
     cache.save()
     for s in summary if args.verbose else []:
         verdict = f"rejected (quality gate: {s['rejected']})" if s["rejected"] else f"LOO RMSE {s['best_LOO_RMSE'] * 100:.2f} pp"
         print(f"{s['from']} -> {s['to']}: n={s['n_pairs']} {verdict}")
     _print_kept(f"fitted {len(summary)} cross-capability pairs", "passing the quality gate", summary, cache)
+    if left:
+        sys.exit(f"error: the time is over, {left} pairs are not fitted yet: run it again to go on from here")
 
 
 def cmd_crossmultifit(args: argparse.Namespace) -> None:
@@ -306,6 +316,149 @@ def cmd_predict(args: argparse.Namespace) -> None:
           f" ({row['method']}){note}")
 
 
+def _sources(args: argparse.Namespace):
+    """The store of the sources, the baseline's rows and the site's models."""
+    from .sources import baseline
+    from .sources.identity import Identity
+    from .sources.store import Store
+
+    store = Store(args.store)
+    rows = baseline.load(carried=Path(args.carried))
+    models = dict.fromkeys((r["model_slug"], r["model_name"]) for r in rows)
+    return store, rows, Identity(models, baseline.releases(), store.table("models.csv"))
+
+
+def _carry(client, args: argparse.Namespace) -> None:
+    from .sources import baseline, run
+
+    try:
+        baseline.carry(client, Path(args.carried))
+    except Exception as e:      # the copy of an earlier run does as well, if it is there and intact
+        run.warn("the carried boards were not renewed", e)
+
+
+def cmd_sources_fetch(args: argparse.Namespace) -> None:
+    from .sources import adapters, run
+    from .sources.http import Client
+
+    for sid in [*filter(None, [args.only]), *(args.accept or ())]:
+        if sid not in adapters():
+            sys.exit(f"error: no source {sid!r}: one of {', '.join(adapters())}")
+    client = Client()
+    if not args.only:
+        _carry(client, args)
+    store, rows, identity = _sources(args)
+    errors = run.fetch(store, client, rows, identity, run.today(), args.only, args.accept or ())
+    if not args.only and all("error" in store.about(sid) for sid in adapters()):
+        sys.exit("error: every source failed; the site keeps its data")
+    if args.only and errors:        # its rows, old or partly new, are kept all the same
+        sys.exit(f"error: {args.only}: {errors[args.only]}")
+    print(f"fetched {len(adapters()) - len(errors)} sources without an error" if not args.only else f"fetched {args.only}")
+
+
+def cmd_sources_list(args: argparse.Namespace) -> None:
+    from .sources import adapters
+
+    print(json.dumps(list(adapters())))
+
+
+def cmd_sources_carry(args: argparse.Namespace) -> None:
+    from .sources import baseline
+    from .sources.http import Client
+
+    _carry(Client(), args)
+    print(f"the baseline is complete: {len(baseline.load(carried=Path(args.carried)))} scores")
+
+
+def cmd_sources_collect(args: argparse.Namespace) -> None:
+    from .sources import adapters, run
+    from .sources.store import Store
+
+    store = Store(args.store)
+    run.collect(store, {p.name: p for p in sorted(Path(args.parts).glob("*")) if p.is_dir()}, run.today())
+    bad = [sid for sid in adapters() if "error" in store.about(sid)]
+    if len(bad) == len(adapters()):
+        sys.exit("error: every source failed; the site keeps its data")
+    print(f"{len(adapters()) - len(bad)} of {len(adapters())} sources are good{': not ' + ', '.join(bad) if bad else ''}")
+
+
+def cmd_shards(args: argparse.Namespace) -> None:
+    from . import shards
+
+    directory = Path(args.cache)
+    if args.step == "merge":
+        new = shards.merge(directory, [Path(p) for p in args.parts])
+        print(f"{len(args.parts)} parts: " + ", ".join(f"{n} new {kind} results" for kind, n in new.items()))
+    elif args.step == "plan":
+        print(json.dumps(shards.plan(_conn(args), directory)))
+    else:
+        i, of = map(int, args.shard.split("/"))
+        made, left = shards.fit(_conn(args), args.kind, i, of, directory, Path(args.part), args.minutes * 60, args.jobs)
+        print(f"{made} fits made" + (f", {left} left for the build or the next run" if left else ""))
+
+
+def _finish(checks: list) -> None:
+    from . import validate
+
+    print(validate.markdown(checks))
+    if bad := [c for c in checks if not c.ok]:
+        sys.exit("error: " + "; ".join(f"{c.what}: {c.found}" for c in bad))
+
+
+def cmd_validate(args: argparse.Namespace) -> None:
+    from . import validate
+
+    _finish(validate.run(_conn(args), Path(args.seed)))
+
+
+def cmd_verify_site(args: argparse.Namespace) -> None:
+    from . import validate
+
+    _finish(validate.site(_conn(args), args.url))
+
+
+def cmd_sources_merge(args: argparse.Namespace) -> None:
+    from .sources import baseline, merge, run
+    from .sources.report import report
+    from .sources.store import to_csv, write
+
+    store, rows, identity = _sources(args)
+    merged = merge.merge(store, rows, identity, run.today(), baseline.site_estimates(Path(args.carried)))
+    write(Path(args.output), to_csv(merged.rows, merge.COLUMNS))
+    if args.report:
+        with open(args.report, "a", encoding="utf-8") as fh:
+            fh.write(report(store, merged, run.today()))
+    print(f"wrote {args.output}: {len(merged.rows)} scores ({', '.join(f'{n} {sid}' for sid, n in merged.used.most_common())}),"
+          f" {len(merged.created)} new models, {len(merged.boards)} benchmarks the baseline does not have")
+
+
+def cmd_sources_check(args: argparse.Namespace) -> None:
+    from .sources import publish
+    from .sources.store import Store
+
+    store = Store(args.store)
+    now = publish.check(store, _conn(args), args.accept_merged)
+    print(", ".join(f"{n} {k}" for k, n in now.items()))
+
+
+def cmd_sources_loaded(args: argparse.Namespace) -> None:
+    from .sources import publish, run
+    from .sources.store import Store
+
+    store = Store(args.store)
+    print(f"logged {publish.loaded(store, run.today())} changes")
+
+
+def cmd_sources_status(args: argparse.Namespace) -> None:
+    from .sources import report, run
+    from .sources.store import Store
+
+    store = Store(args.store)
+    print("\n".join(report.status(store)))
+    if bad := run.problems(store, run.today()):
+        sys.exit("error: " + "\nerror: ".join(bad))
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="benchgap",
@@ -357,11 +510,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--history", default="data/harness_tax_history.jsonl", metavar="JSONL",
         help="append each run's per-pair stats here (never rewritten)",
     )
+    htax.add_argument("-v", "--verbose", action="store_true", help="show every outlier")
     htax.set_defaults(func=cmd_harness_tax)
 
     ho = sub.add_parser(
         "holdout",
-        help="store the shipped masked-holdout evaluation's results (the paper's validation)",
+        help="store the shipped results of the end-to-end validation (scripts/holdout_eval.py)",
     )
     ho.add_argument(
         "--file", metavar="JSON",
@@ -385,6 +539,7 @@ def build_parser() -> argparse.ArgumentParser:
     cfit.add_argument("-v", "--verbose", action="store_true", help="show every pair")
     cfit.add_argument("-j", "--jobs", type=int, default=0, help=JOBS_HELP)
     cfit.add_argument("--cache", metavar="DIR", help=CACHE_HELP)
+    cfit.add_argument("--minutes", type=float, default=0, help="stop fitting after this time, store the pairs fitted so far, and fail")
     cfit.set_defaults(func=cmd_crossfit)
 
     cmfit = sub.add_parser(
@@ -424,6 +579,57 @@ def build_parser() -> argparse.ArgumentParser:
     sql.add_argument("output", default="dist/benchgap.sql", nargs="?", help="output .sql path")
     sql.set_defaults(func=cmd_sql)
 
+    sh = sub.add_parser("shards", help="split the fits of a build over several machines (shards.py)")
+    sh_steps = sh.add_subparsers(dest="step", required=True)
+    step = sh_steps.add_parser("plan", help="the shards worth starting, as JSON")
+    step.add_argument("--cache", metavar="DIR", required=True, help=CACHE_HELP)
+    step = sh_steps.add_parser("fit", help="make one shard's missing fits")
+    step.add_argument("kind", choices=["fit", "crossfit"])
+    step.add_argument("shard", metavar="I/N")
+    step.add_argument("--cache", metavar="DIR", required=True, help=CACHE_HELP)
+    step.add_argument("--part", metavar="DIR", required=True, help="where to write the new results")
+    step.add_argument("--minutes", type=float, default=60, help="stop after this time; the rest is made later (60)")
+    step.add_argument("-j", "--jobs", type=int, default=0, help=JOBS_HELP)
+    step = sh_steps.add_parser("merge", help="add the shards' results to the cache")
+    step.add_argument("--cache", metavar="DIR", required=True, help=CACHE_HELP)
+    step.add_argument("parts", nargs="*", metavar="PART")
+    sh.set_defaults(func=cmd_shards)
+
+    val = sub.add_parser("validate", help="check every score against the seed and make every estimate again")
+    val.add_argument("--seed", default=str(DEFAULT_SEED), help="the CSV the database was built from")
+    val.set_defaults(func=cmd_validate)
+    val = sub.add_parser("verify-site", help="compare every score a site's API gives with the database")
+    val.add_argument("url", help="e.g. https://benchgap.net")
+    val.set_defaults(func=cmd_verify_site)
+
+    src = sub.add_parser("sources", help="fetch the sources of measured scores and merge them onto the baseline")
+    src.add_argument("--store", default="data/sources", help="the sources' last good rows, kept between runs")
+    src.add_argument("--carried", default="data/carried", help="the baseline's boards that are not in the repository")
+    steps = src.add_subparsers(dest="step", required=True)
+    step = steps.add_parser("fetch", help="fetch every source; one that fails keeps its last good rows")
+    step.add_argument("--only", metavar="ID", help="only this source")
+    step.add_argument("--accept", metavar="ID", action="append",
+                      help="accept a change of this source that is too big to pass the checks, once")
+    step.set_defaults(func=cmd_sources_fetch)
+    step = steps.add_parser("list", help="the ids of the sources fetched daily, as JSON")
+    step.set_defaults(func=cmd_sources_list)
+    step = steps.add_parser("carry", help="get the baseline's boards that are not in the repository, and check it is complete")
+    step.set_defaults(func=cmd_sources_carry)
+    step = steps.add_parser("collect", help="put together what 'fetch --only' left in one directory per source")
+    step.add_argument("parts", help="the directory with one directory per source, named by its id")
+    step.set_defaults(func=cmd_sources_collect)
+    step = steps.add_parser("merge", help="write the seed CSV from the baseline and the last good rows")
+    step.add_argument("output", default=str(DEFAULT_SEED), nargs="?", help="output CSV path")
+    step.add_argument("--report", help="append a report in Markdown to this file ($GITHUB_STEP_SUMMARY)")
+    step.set_defaults(func=cmd_sources_merge)
+    step = steps.add_parser("check", help="before a load: has the finished database lost too much since the last one?")
+    step.add_argument("--accept-merged", action="store_true", help="load it all the same, once")
+    step.set_defaults(func=cmd_sources_check)
+    step = steps.add_parser("loaded", help="after a load: write the change log")
+    step.set_defaults(func=cmd_sources_loaded)
+    step = steps.add_parser("status", help="each source's state; fails if one failed, is stale, or none has changed for days")
+    step.set_defaults(func=cmd_sources_status)
+
     pred = sub.add_parser(
         "predict", help="map a score between two versions (fractions or percent)"
     )
@@ -436,7 +642,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
-    args.func(args)
+    try:
+        args.func(args)
+    except SourceError as e:
+        sys.exit(f"error: {e}")
 
 
 if __name__ == "__main__":

@@ -4,7 +4,8 @@ A fit is a pure function of its method and its training data, so a result is
 stored under a hash of exactly those (the arrays' values, in order), and of
 what fits them: the fitting VERSION and numpy's and scipy's versions. A run
 whose data changed in a few places refits only those, and its results are the
-same as fitting everything again. Each run keeps only the entries it used, so
+same as fitting everything again (up to rounding, if another type of processor made
+them: under 0.001 pp). Each run keeps only the entries it used, so
 the file never outgrows one build.
 """
 from __future__ import annotations
@@ -18,7 +19,7 @@ import numpy as np
 import scipy
 
 # bump when a change to the fitting gives different results (a refactoring keeps the cache)
-VERSION = 5
+VERSION = 8
 _SEED = hashlib.sha256(f"v{VERSION} numpy {np.__version__} scipy {scipy.__version__}".encode())
 # new fits between two checkpoints, so a run cut off midway keeps most of its fits
 CHECKPOINT = 500

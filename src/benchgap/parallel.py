@@ -32,7 +32,7 @@ def ipmap(
         yield from map(fn, items)
         return
     with ProcessPoolExecutor(workers, initializer=initializer, initargs=initargs) as pool:
-        yield from pool.map(fn, items, chunksize=max(1, len(items) // (workers * 8)))
+        yield from pool.map(fn, items)
 
 
 def pmap(

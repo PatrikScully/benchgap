@@ -10,7 +10,7 @@ namespace Benchgap;
  *
  * - site.json: what every page needs (build metadata, capabilities, every
  *   benchmark and model with its counts, the home page's benchmark, the
- *   leaderboard picker's order)
+ *   leaderboard picker's order, the benchmarks with several runs)
  * - home.json, b/{name}/{version}.json: a leaderboard's scores, highest first
  * - model/{slug}.json: a model's scores on the listed benchmarks
  * - matrix.json: every listed benchmark's cells, as [model, benchmark, value, kind]
@@ -41,9 +41,8 @@ final class Site
     private array $benchByKey;
     private array $modelBySlug;
     private array $mapping;       // by id
-    private array $byBench = [];  // score indexes by benchmark id, model id, univariate mapping id and "m:b"
+    private array $byBench = [];  // score indexes by benchmark id, model id and "m:b"
     private array $byModel = [];
-    private array $byMapping = [];
     private array $score = [];
 
     public function __construct(private readonly array $data)
@@ -56,9 +55,6 @@ final class Site
             $this->byBench[$s['b']][] = $s;
             $this->byModel[$s['m']][] = $s;
             $this->score["{$s['m']}:{$s['b']}"] = $s;
-            if ($s['s'] === 'e' && $s['via']['kind'] === 'uni') {
-                $this->byMapping[$s['via']['mapping']][] = $s;
-            }
         }
     }
 
@@ -70,15 +66,16 @@ final class Site
             'benchmarks' => $this->data['benchmarks'],
             'models' => $this->data['models'],
             'picker' => $this->data['picker'],
+            'runs' => $this->data['runs'],
             'holdout' => $this->data['holdout']['headline'],   // the method page's numbers (null until it has been run)
         ];
     }
 
-    /** A leaderboard: the benchmark's id and all its scores, highest first; null if there is no such benchmark. */
+    /** A leaderboard: the benchmark's id and all its scores, highest first; null if there is no such benchmark, or it is not listed. */
     public function board(string $key): ?array
     {
         $b = $this->benchByKey[$key] ?? null;
-        return $b === null ? null : ['benchmark' => $b['id'], 'scores' => $this->byBench[$b['id']] ?? []];
+        return $b === null || !$b['listed'] ? null : ['benchmark' => $b['id'], 'scores' => array_map(Snapshot::explained(...), $this->byBench[$b['id']] ?? [])];
     }
 
     public function home(): array
@@ -92,7 +89,8 @@ final class Site
         $m = $this->modelBySlug[$slug] ?? null;
         return $m === null || !$m['listed'] ? null : [
             'model' => $m['id'],
-            'scores' => array_values(array_filter($this->byModel[$m['id']] ?? [], fn ($s) => isset($this->listed[$s['b']]))),
+            'scores' => array_map(Snapshot::explained(...),
+                array_values(array_filter($this->byModel[$m['id']] ?? [], fn ($s) => isset($this->listed[$s['b']])))),
         ];
     }
 
@@ -125,7 +123,8 @@ final class Site
     /** One score in full (an estimate with where it came from); null if there is none. */
     public function score(int $model, int $benchmark): ?array
     {
-        return $this->score["$model:$benchmark"] ?? null;
+        $s = $this->score["$model:$benchmark"] ?? null;
+        return $s === null ? null : Snapshot::explained($s);
     }
 
     public function calibration(): array
@@ -144,7 +143,7 @@ final class Site
     {
         return [
             'cross' => array_values(array_filter(
-                $this->data['cross_mappings'],
+                json_decode($this->data['cross_mappings'], true),
                 fn ($m) => isset($this->listed[$m[0]], $this->listed[$m[1]])
             )),
             'summary' => (object) $this->data['cross_summary'],
@@ -200,6 +199,6 @@ final class Site
                 $reverse = ['id' => $r['id'], 'loo' => $r['loo']];
             }
         }
-        return ['mapping' => Snapshot::plotted($m), 'estimates' => $this->byMapping[$id] ?? [], 'reverse' => $reverse];
+        return ['mapping' => Snapshot::plotted($m), 'estimates' => array_map(Snapshot::explained(...), Snapshot::through($id, $this->byBench[$m['to']] ?? [])), 'reverse' => $reverse];
     }
 }

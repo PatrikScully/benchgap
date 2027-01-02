@@ -16,8 +16,8 @@
       ]
     },
     {
-      "family_id": "swe-bench-verified", "label": "SWE-bench Verified", "capability": "coding", "tier": "agentic", "same_item_set": "needs_audit", "status": "active",
-      "audit_note": "Confirm Vals 'swe-bench' runs the Verified subset before promoting to 'verified'.",
+      "family_id": "swe-bench-verified", "label": "SWE-bench Verified", "capability": "coding", "tier": "agentic", "same_item_set": "verified", "status": "active",
+      "audit_note": "Vals runs all 500 Verified tasks with mini-swe-agent (bash only). Makers mostly use their own agents, and OpenAI's gpt-oss and GPT-5 cards report on a fixed 477 of the 500 tasks.",
       "versions": [
         { "name": "swe-bench-verified", "harness": "published" },
         { "name": "vals-swe-bench", "harness": "vals-ai" }
@@ -63,10 +63,10 @@
       ]
     },
     {
-      "family_id": "hle", "label": "Humanity's Last Exam", "capability": "knowledge", "tier": "protocol_layer", "same_item_set": "needs_audit", "status": "active",
-      "audit_note": "AA HLE protocol may include tools; this pair is the pivot case for the paper. Audit before claiming pure harness tax.",
+      "family_id": "hle", "label": "Humanity's Last Exam", "capability": "knowledge", "tier": "protocol_layer", "same_item_set": "weak_alignment", "status": "active",
+      "audit_note": "AA runs the 2,158 text-only questions of 2,500; published scores without tools are on all of them or on the text-only ones, depending on the maker. The general 'hle' scores are left out: some were run with tools.",
       "versions": [
-        { "name": "hle", "harness": "published" },
+        { "name": "hlenotools", "harness": "published" },
         { "name": "aa-hle", "harness": "artificial-analysis" }
       ]
     },

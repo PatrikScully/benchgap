@@ -1,0 +1,11 @@
+{
+ "note": "The names in LiveBench 2.0's table. Its page links each open model's weights on Hugging Face: they tell which build it ran.",
+ "accept": {
+  "nemotron-super-vl-3.5": "nemotron-3-5-super-vl-120b-a12b",
+  "nemotron-super-vl-3.5-nvfp4": "nemotron-3-5-super-vl-120b-a12b-nvfp4"
+ },
+ "deny": {
+  "mistral-large-4-0": "the open weights (Mistral Large 4 1029), other weights than the slug's",
+  "muse-glimmer-1.5": "the NVFP4 build; the site has the full one"
+ }
+}

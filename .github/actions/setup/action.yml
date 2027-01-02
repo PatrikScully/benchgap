@@ -1,0 +1,18 @@
+# Python with benchgap installed, for the jobs of update-data.yml. uv's own cache holds the packages,
+# so this takes seconds.
+name: Set up benchgap
+description: Python, uv and the benchgap command in .venv
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v7
+      with:
+        enable-cache: true
+        cache-dependency-glob: |
+          pyproject.toml
+          constraints.txt
+    - name: Install benchgap
+      shell: bash
+      run: |
+        uv venv --quiet --python 3.12 && uv pip install --quiet . -c constraints.txt
+        echo "$PWD/.venv/bin" >> "$GITHUB_PATH"

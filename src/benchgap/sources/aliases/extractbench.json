@@ -1,0 +1,10 @@
+{
+ "note": "ExtractBench's names, as extractbench.split writes them. The models behind them are in its docs/pipelines.md.",
+ "accept": {
+  "Gemma4 12B": "gemma-4-12b",
+  "Gemma4 26B": "gemma-4-26b-a4b",
+  "Gemma4 E2B": "gemma-4-e2b",
+  "Gemma4 E4B": "gemma-4-e4b"
+ },
+ "deny": {}
+}

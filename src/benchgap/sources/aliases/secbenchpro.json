@@ -1,0 +1,12 @@
+{
+ "note": "The names on SEC-bench Pro's board. DeepSeek's two are from the model card of DeepSeek-V4.1-Flash, whose column of each has the other scores of the August and July release (CyberGym 83.3 and 76.7, Terminal-Bench 2.1 87.9 and 82.7), not those of the April previews (52.7 and 38.7, 72.1 and 61.8). Claude Opus 4.6 is a Claude Code run, which the site keeps on the plain model, as on JobBench. DeepSeek-V4.1-Flash stays denied by shared.json: the September checkpoint (the site has the same 62.8 for it).",
+ "accept": {
+  "Claude Opus 4.6": "claude-opus-4-6",
+  "DeepSeek-V4-Flash": "deepseek-v4-flash-0731",
+  "DeepSeek-V4-Pro": "deepseek-v4-pro"
+ },
+ "deny": {
+  "GPT-6 Luna": "the update of 2026-10-29 (51.75 in its model card); the site has the one of September (34.2)",
+  "GPT-6 Sol": "the update of 2026-10-07 (68.85 in its model card); the site has the one of September (66.3)"
+ }
+}
